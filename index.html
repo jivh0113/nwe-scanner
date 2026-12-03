@@ -7765,7 +7765,7 @@ async function runPatternScan(){
       const recent=candles.slice(-P_WINDOW), recentPct=toPct(recent), recentNorm=norm(recent.map(c=>c.close));
       const rTotal=recentPct.reduce((a,b)=>a+b,0);
       // 搜尋範圍：排除最後 P_WINDOW 根（即當前 pattern），往前最多 1500 根
-      const searchEnd=candles.length-P_WINDOW-1, searchStart=Math.max(0,searchEnd-1500), minGap=Math.max(3,Math.floor(P_WINDOW/2));
+      const searchEnd=candles.length-P_WINDOW-P_HOLD_BARS-1, searchStart=Math.max(0,searchEnd-1500), minGap=Math.max(3,Math.floor(P_WINDOW/2));
       const results=[];
       for(let i=searchStart;i<searchEnd;i+=3){
         const seg=candles.slice(i,i+P_WINDOW);
