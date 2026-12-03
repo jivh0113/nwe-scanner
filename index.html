@@ -7785,7 +7785,6 @@ async function runPatternScan(){
       const dominant = upPct >= downPct ? 'up' : 'down';
       const tpPrice = dominant==='up' ? lastPrice*(1+P_TP_PCT/100) : lastPrice*(1-P_TP_PCT/100);
 
-      if(avgSim < 80) continue;
       if(total < 5) continue;
       scanResults.push({sym, upPct, downPct, timeoutPct, longWins, shortWins, timeouts, samples:matches.length, avgSim, lastPrice, tpPrice, dominant, fmt});
     } catch(e){}
@@ -7822,7 +7821,7 @@ async function runPatternScan(){
       </tr>`;
     }).join('');
     document.getElementById('patternResult').innerHTML=`
-      <div style="font-size:11px;color:#94a3b8;margin-bottom:8px">邏輯：pattern後第10根收盤漲跌判斷方向（與單幣分析一致）；相似度≥80%、樣本≥5；依最強方向排序</div>
+      <div style="font-size:11px;color:#94a3b8;margin-bottom:8px">邏輯：pattern後第10根收盤漲跌判斷方向（與單幣分析一致）；樣本≥5；依最強方向排序</div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0">
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">幣種</th>
