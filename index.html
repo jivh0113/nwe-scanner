@@ -7786,37 +7786,18 @@ async function runPatternScan(){
       for(const res of results){if(deduped.some(s=>Math.abs(s.i-res.i)<minGap))continue;deduped.push(res);if(deduped.length>=P_MATCH*2)break;}
       const matches=deduped.slice(0,P_MATCH);
 
-      // 與單幣分析一致：HOLD_BARS根K線內高低觸及TP_PCT%判斷方向
-      let longWins=0, shortWins=0, timeouts=0;
-      matches.forEach(m=>{
-        const fi=m.i+P_WINDOW;
-        if(fi>=candles.length){timeouts++;return;}
-        const base=candles[fi].open||candles[fi].close;
-        let hitLong=false, hitShort=false;
-        for(let k=fi;k<Math.min(fi+P_HOLD_BARS+1,candles.length);k++){
-          const c=candles[k];
-          if(!hitLong  && (c.high-base)/base*100>=P_TP_PCT) hitLong=true;
-          if(!hitShort && (base-c.low)/base*100>=P_TP_PCT)  hitShort=true;
-          if(hitLong||hitShort) break;
-        }
-        if(hitLong&&!hitShort) longWins++;
-        else if(hitShort&&!hitLong) shortWins++;
-        else timeouts++;
-      });
-
-      const total = matches.length;
-      if(!total){done++;continue;}
-      const upPct      = longWins  / total * 100;
-      const downPct    = shortWins / total * 100;
-      const timeoutPct = timeouts / total * 100;
+      // 直接呼叫單幣分析同款 calcUnifiedTPRate
+      const unified = calcUnifiedTPRate(candles, matches, true);
+      const {longWins, shortWins, timeouts, longPct, shortPct, timeoutRate, total} = unified;
+      if(!total || total < 5){done++;continue;}
+      const upPct      = longPct;
+      const downPct    = shortPct;
+      const timeoutPct = timeoutRate;
       const avgSim     = matches.reduce((a,m)=>a+m.similarity,0)/matches.length*100;
       const lastPrice  = candles[candles.length-1].close;
       const fmt = n=>n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n>=1?n.toFixed(4):n.toFixed(6);
-      // 固定 1% 止盈目標價（依主方向）
       const dominant = upPct >= downPct ? 'up' : 'down';
       const tpPrice = dominant==='up' ? lastPrice*(1+P_TP_PCT/100) : lastPrice*(1-P_TP_PCT/100);
-
-      if(total < 5) continue;
       scanResults.push({sym, upPct, downPct, timeoutPct, longWins, shortWins, timeouts, samples:matches.length, avgSim, lastPrice, tpPrice, dominant, fmt});
     } catch(e){}
     done++;
