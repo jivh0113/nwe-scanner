@@ -7749,10 +7749,17 @@ async function runPatternScan(){
     if(_patternStop) break;
     document.getElementById('patternProgress').textContent = `${sym} ${done+1}/${syms.length} · 已完成 ${scanResults.length} 筆`;
     try{
-      const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=1000`);
-      if(!r.ok){done++;continue;}
-      const raw = await r.json();
-      const candles = raw.map(k=>({time:k[0],open:parseFloat(k[1]),high:parseFloat(k[2]),low:parseFloat(k[3]),close:parseFloat(k[4]),volume:parseFloat(k[5])}));
+      const toCandles = raw=>raw.map(k=>({time:k[0],open:parseFloat(k[1]),high:parseFloat(k[2]),low:parseFloat(k[3]),close:parseFloat(k[4]),volume:parseFloat(k[5])}));
+      const r1 = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=1000`);
+      if(!r1.ok){done++;continue;}
+      const raw1 = await r1.json();
+      if(!raw1.length){done++;continue;}
+      const ts1 = raw1[0][0];
+      const r2 = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=1000&endTime=${ts1-1}`);
+      const raw2 = r2.ok ? await r2.json() : [];
+      const seen=new Set();
+      const rawAll=[...raw2,...raw1].filter(k=>{if(seen.has(k[0]))return false;seen.add(k[0]);return true;}).sort((a,b)=>a[0]-b[0]);
+      const candles = toCandles(rawAll);
       if(candles.length < P_WINDOW + P_HOLD_BARS + 10){done++;continue;}
 
       // DTW helpers
