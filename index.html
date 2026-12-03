@@ -7841,7 +7841,7 @@ async function runPatternScan(){
                     dominant==='down' && r.downPct>=60 ? 'rgba(220,38,38,0.04)' : '';
       const tpC = dominant==='up' ? '#059669' : '#dc2626';
       return `<tr style="border-bottom:1px solid #f1f5f9;background:${rowBg}">
-        <td style="padding:7px 10px;font-weight:700;font-size:12px">${sym}</td>
+        <td style="padding:7px 10px;font-weight:700;font-size:12px;cursor:pointer;color:#2563eb;text-decoration:underline" onclick="document.getElementById('symbolSelect').value='${r.sym}';window._analysisCache=null;loadData();switchTab('scan')">${sym}</td>
         <td style="padding:7px 10px;font-weight:700;color:${upC};font-size:12px">${r.upPct.toFixed(1)}%</td>
         <td style="padding:7px 10px;font-weight:700;color:${downC};font-size:12px">${r.downPct.toFixed(1)}%</td>
         <td style="padding:7px 10px;color:#94a3b8;font-size:12px">${r.timeoutPct.toFixed(1)}%</td>
