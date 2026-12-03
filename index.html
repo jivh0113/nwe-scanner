@@ -7798,6 +7798,7 @@ async function runPatternScan(){
       const tpPrice = dominant==='up' ? lastPrice*(1+P_TP_PCT/100) : lastPrice*(1-P_TP_PCT/100);
 
       if(avgSim < 80) continue;
+      if(total < 5) continue;
       scanResults.push({sym, upPct, downPct, timeoutPct, longWins, shortWins, timeouts, samples:total, avgSim, lastPrice, tpPrice, dominant, fmt});
     } catch(e){}
     done++;
