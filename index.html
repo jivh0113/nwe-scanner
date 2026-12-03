@@ -7778,9 +7778,7 @@ async function runPatternScan(){
         const shapeSim=Math.max(0,1-dtwF(recentNorm,norm(seg.map(c=>c.close))));
         const combinedSim=sim*0.70+shapeSim*0.30;
         if(combinedSim<0.35) continue;
-        const fi=i+P_WINDOW, fe=Math.min(fi+10, candles.length);
-        const futureReturn=fi<candles.length?((candles[fe-1].close-candles[fi].close)/candles[fi].close*100):null;
-        results.push({i,similarity:combinedSim,futureReturn});
+        results.push({i,similarity:combinedSim});
         if(results.length>=P_MATCH*6) break;
       }
       results.sort((a,b)=>b.similarity-a.similarity);
@@ -7788,17 +7786,29 @@ async function runPatternScan(){
       for(const res of results){if(deduped.some(s=>Math.abs(s.i-res.i)<minGap))continue;deduped.push(res);if(deduped.length>=P_MATCH*2)break;}
       const matches=deduped.slice(0,P_MATCH);
 
-      // 與單幣分析一致：第10根收盤 vs 進場收盤，正=向上、負=向下
-      const valid=matches.filter(m=>m.futureReturn!==null);
-      const longWins=valid.filter(m=>m.futureReturn>0).length;
-      const shortWins=valid.filter(m=>m.futureReturn<0).length;
-      const timeouts=matches.length-valid.length;
+      // 與單幣分析一致：HOLD_BARS根K線內高低觸及TP_PCT%判斷方向
+      let longWins=0, shortWins=0, timeouts=0;
+      matches.forEach(m=>{
+        const fi=m.i+P_WINDOW;
+        if(fi>=candles.length){timeouts++;return;}
+        const base=candles[fi].open||candles[fi].close;
+        let hitLong=false, hitShort=false;
+        for(let k=fi;k<Math.min(fi+P_HOLD_BARS+1,candles.length);k++){
+          const c=candles[k];
+          if(!hitLong  && (c.high-base)/base*100>=P_TP_PCT) hitLong=true;
+          if(!hitShort && (base-c.low)/base*100>=P_TP_PCT)  hitShort=true;
+          if(hitLong||hitShort) break;
+        }
+        if(hitLong&&!hitShort) longWins++;
+        else if(hitShort&&!hitLong) shortWins++;
+        else timeouts++;
+      });
 
-      const total = valid.length;
+      const total = matches.length;
       if(!total){done++;continue;}
       const upPct      = longWins  / total * 100;
       const downPct    = shortWins / total * 100;
-      const timeoutPct = (timeouts+valid.filter(m=>m.futureReturn===0).length) / matches.length * 100;
+      const timeoutPct = timeouts / total * 100;
       const avgSim     = matches.reduce((a,m)=>a+m.similarity,0)/matches.length*100;
       const lastPrice  = candles[candles.length-1].close;
       const fmt = n=>n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n>=1?n.toFixed(4):n.toFixed(6);
@@ -7842,7 +7852,7 @@ async function runPatternScan(){
       </tr>`;
     }).join('');
     document.getElementById('patternResult').innerHTML=`
-      <div style="font-size:11px;color:#94a3b8;margin-bottom:8px">邏輯：pattern後第10根收盤漲跌判斷方向（與單幣分析一致）；樣本≥5；依最強方向排序</div>
+      <div style="font-size:11px;color:#94a3b8;margin-bottom:8px">邏輯：pattern後${P_HOLD_BARS}根K線內高低觸及${P_TP_PCT}%判斷方向（與單幣分析一致）；樣本≥5；依最強方向排序</div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0">
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">幣種</th>
