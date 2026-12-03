@@ -7793,8 +7793,11 @@ async function runPatternScan(){
       const avgSim     = matches.reduce((a,m)=>a+m.similarity,0)/matches.length*100;
       const lastPrice  = candles[candles.length-1].close;
       const fmt = n=>n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n>=1?n.toFixed(4):n.toFixed(6);
+      // 固定 1% 止盈目標價（依主方向）
+      const dominant = upPct >= downPct ? 'up' : 'down';
+      const tpPrice = dominant==='up' ? lastPrice*(1+P_TP_PCT/100) : lastPrice*(1-P_TP_PCT/100);
 
-      scanResults.push({sym, upPct, downPct, timeoutPct, longWins, shortWins, timeouts, samples:total, avgSim, lastPrice, fmt});
+      scanResults.push({sym, upPct, downPct, timeoutPct, longWins, shortWins, timeouts, samples:total, avgSim, lastPrice, tpPrice, dominant, fmt});
     } catch(e){}
     done++;
     await new Promise(r=>setTimeout(r,80));
@@ -7811,11 +7814,12 @@ async function runPatternScan(){
     const rows=scanResults.map(r=>{
       const sym=r.sym.replace('USDT','');
       // 主方向顏色
-      const dominant = r.upPct >= r.downPct ? 'up' : 'down';
+      const dominant = r.dominant;
       const upC   = r.upPct   >= 60 ? '#059669' : r.upPct   >= 50 ? '#d97706' : '#94a3b8';
       const downC = r.downPct >= 60 ? '#dc2626' : r.downPct >= 50 ? '#d97706' : '#94a3b8';
       const rowBg = dominant==='up' && r.upPct>=60 ? 'rgba(5,150,105,0.04)' :
                     dominant==='down' && r.downPct>=60 ? 'rgba(220,38,38,0.04)' : '';
+      const tpC = dominant==='up' ? '#059669' : '#dc2626';
       return `<tr style="border-bottom:1px solid #f1f5f9;background:${rowBg}">
         <td style="padding:7px 10px;font-weight:700;font-size:12px">${sym}</td>
         <td style="padding:7px 10px;font-weight:700;color:${upC};font-size:12px">${r.upPct.toFixed(1)}%</td>
@@ -7824,6 +7828,7 @@ async function runPatternScan(){
         <td style="padding:7px 10px;color:#64748b;font-size:12px">${r.samples}</td>
         <td style="padding:7px 10px;color:#94a3b8;font-size:12px">${r.avgSim.toFixed(1)}%</td>
         <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">$${r.fmt(r.lastPrice)}</td>
+        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:${tpC};font-weight:700">$${r.fmt(r.tpPrice)}</td>
       </tr>`;
     }).join('');
     document.getElementById('patternResult').innerHTML=`
@@ -7837,6 +7842,7 @@ async function runPatternScan(){
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">樣本數</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">相似度</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">當前價</th>
+          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">止盈價(+1%)</th>
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>`;
