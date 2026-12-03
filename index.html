@@ -980,11 +980,9 @@
 <!-- ══════════ Pattern掃描面板 ══════════ -->
 <div id="patternPanel" style="display:none;background:#f8fafc;min-height:calc(100vh - 57px);padding:16px 20px">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:8px">
-    <span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#7c3aed;letter-spacing:1px;font-weight:600">▸ 🔍 Pattern掃描（DTW歷史相似走勢）</span>
+    <span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#7c3aed;letter-spacing:1px;font-weight:600">▸ 🔍 Pattern掃描（DTW歷史相似走勢後續方向）</span>
     <div style="display:flex;align-items:center;gap:8px">
       <span id="patternStatus" style="font-size:11px;color:#7c3aed;font-weight:600;font-family:'JetBrains Mono',monospace"></span>
-      <label style="font-size:11px;color:#64748b">機率門檻：<input id="patternThresh" type="number" value="60" min="50" max="90" step="5" style="width:48px;padding:2px 6px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;font-family:monospace">%</label>
-      <label style="font-size:11px;color:#64748b">最少樣本：<input id="patternMinSamples" type="number" value="5" min="1" max="20" style="width:36px;padding:2px 6px;border:1px solid #d1d5db;border-radius:4px;font-size:11px;font-family:monospace">筆</label>
       <div style="display:flex;align-items:center;gap:6px;background:#e2e8f0;border-radius:5px;padding:2px">
         <button id="patternModeAll" onclick="setPatternMode('all')" style="font-size:11px;padding:3px 10px;border:none;border-radius:3px;background:#7c3aed;color:#fff;cursor:pointer;font-weight:600">全量</button>
         <button id="patternModeSelect" onclick="setPatternMode('select')" style="font-size:11px;padding:3px 10px;border:none;border-radius:3px;background:transparent;color:#64748b;cursor:pointer;font-weight:600">⭐ 精選</button>
@@ -7687,9 +7685,22 @@ function pcCalc() {
 <script>
 // ══════════ Pattern掃描 ══════════
 let _patternStop = false, _patternMode = 'all';
-const PATTERN_SYMS_ALL = ['BTCUSDT','ETHUSDT','BNBUSDT','SOLUSDT','XRPUSDT','DOGEUSDT','NEARUSDT','WLDUSDT','LTCUSDT','PYTHUSDT','UNIUSDT','FILUSDT','APTUSDT','ONDOUSDT','RSRUSDT','TIAUSDT','AVAXUSDT','INJUSDT','STXUSDT','BCHUSDT','AAVEUSDT','SUIUSDT','TAOUSDT','TRUMPUSDT','PENGUUSDT','HYPEUSDT','JTOUSDT','VIRTUALUSDT','DASHUSDT','JUPUSDT','XLMUSDT','ETCUSDT','LDOUSDT','CRVUSDT','SANDUSDT','POLUSDT','KAIAUSDT','CFXUSDT','ICPUSDT','ADAUSDT','DOTUSDT','LINKUSDT','OPUSDT','MKRUSDT','WIFUSDT','TONUSDT','EIGENUSDT','MOVEUSDT','ORDIUSDT','ARUSDT','GALAUSDT','MATICUSDT','FETUSDT','RENDERUSDT','APEUSDT','GMTUSDT','FLOWUSDT','EGLDUSDT','VETUSDT','ZILUSDT','RVNUSDT','CHZUSDT'];
-const PATTERN_SYMS_SEL = ['BTCUSDT','BNBUSDT','FILUSDT','MKRUSDT','VETUSDT','SUIUSDT','ETCUSDT','AVAXUSDT','UNIUSDT','PYTHUSDT'];
-const P_WINDOW = 20, P_MATCH = 20, P_FUTURE = 10;
+// 幣種清單對齊主掃描工具 SYMS_1H / SYMS_SELECT_1H
+const PATTERN_SYMS_ALL = [
+  'BTCUSDT','ETHUSDT','BNBUSDT','SOLUSDT','XRPUSDT','DOGEUSDT','NEARUSDT','WLDUSDT',
+  'LTCUSDT','PYTHUSDT','UNIUSDT','FILUSDT','APTUSDT','ONDOUSDT','RSRUSDT','TIAUSDT',
+  'AVAXUSDT','INJUSDT','STXUSDT','BCHUSDT','AAVEUSDT','SUIUSDT','ZROUSDT',
+  'TAOUSDT','TRUMPUSDT','PENGUUSDT','HYPEUSDT','TRXUSDT','JTOUSDT','VIRTUALUSDT',
+  'DASHUSDT','JUPUSDT','XLMUSDT','ETCUSDT','LDOUSDT','CRVUSDT','SANDUSDT','POLUSDT',
+  'KAIAUSDT','ALGOUSDT','CFXUSDT','ICPUSDT',
+  'ADAUSDT','DOTUSDT','LINKUSDT','OPUSDT','MKRUSDT','WIFUSDT','TONUSDT','EIGENUSDT',
+  'MOVEUSDT','ORDIUSDT','ARUSDT','GALAUSDT','MATICUSDT','FETUSDT','RENDERUSDT',
+  'APEUSDT','GMTUSDT','FLOWUSDT','EGLDUSDT','VETUSDT','ZILUSDT','RVNUSDT','CHZUSDT'
+];
+const PATTERN_SYMS_SEL = ['BNBUSDT','VETUSDT','ETCUSDT','LTCUSDT','PENGUUSDT','MKRUSDT','WLDUSDT','PYTHUSDT','VIRTUALUSDT','NEARUSDT','JTOUSDT'];
+const P_WINDOW = 20, P_MATCH = 20;
+// 方向判斷常數（與主工具一致）
+const P_HOLD_BARS = 4, P_TP_PCT = 1.0;
 
 function setPatternMode(m){
   _patternMode = m;
@@ -7709,21 +7720,19 @@ async function runPatternScan(){
   document.getElementById('patternProgress').style.display='';
   document.getElementById('patternStatus').textContent='掃描中...';
 
-  const thresh = parseFloat(document.getElementById('patternThresh').value)||60;
-  const minSamples = parseInt(document.getElementById('patternMinSamples').value)||5;
-  const syms = _patternMode==='select'?PATTERN_SYMS_SEL:PATTERN_SYMS_ALL;
+  const syms = _patternMode==='select' ? PATTERN_SYMS_SEL : PATTERN_SYMS_ALL;
   const scanResults = [];
   let done = 0;
 
   for(const sym of syms){
     if(_patternStop) break;
-    document.getElementById('patternProgress').textContent = `${sym} ${done+1}/${syms.length} · 找到 ${scanResults.length} 筆`;
+    document.getElementById('patternProgress').textContent = `${sym} ${done+1}/${syms.length} · 已完成 ${scanResults.length} 筆`;
     try{
       const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=600`);
       if(!r.ok){done++;continue;}
       const raw = await r.json();
       const candles = raw.map(k=>({time:k[0],open:parseFloat(k[1]),high:parseFloat(k[2]),low:parseFloat(k[3]),close:parseFloat(k[4]),volume:parseFloat(k[5])}));
-      if(candles.length < P_WINDOW+P_FUTURE+10){done++;continue;}
+      if(candles.length < P_WINDOW + P_HOLD_BARS + 10){done++;continue;}
 
       // DTW helpers
       const norm = arr=>{const mn=Math.min(...arr),mx=Math.max(...arr);return mx===mn?arr.map(()=>0.5):arr.map(v=>(v-mn)/(mx-mn));};
@@ -7734,6 +7743,7 @@ async function runPatternScan(){
 
       const recent=candles.slice(-P_WINDOW), recentPct=toPct(recent), recentNorm=norm(recent.map(c=>c.close));
       const rTotal=recentPct.reduce((a,b)=>a+b,0);
+      // 搜尋範圍：排除最後 P_WINDOW 根（即當前 pattern），往前最多 1500 根
       const searchEnd=candles.length-P_WINDOW-1, searchStart=Math.max(0,searchEnd-1500), minGap=Math.max(3,Math.floor(P_WINDOW/2));
       const results=[];
       for(let i=searchStart;i<searchEnd;i+=3){
@@ -7747,88 +7757,86 @@ async function runPatternScan(){
         const shapeSim=Math.max(0,1-dtwF(recentNorm,norm(seg.map(c=>c.close))));
         const combinedSim=sim*0.70+shapeSim*0.30;
         if(combinedSim<0.35) continue;
-        const fi=i+P_WINDOW, fe=Math.min(fi+P_FUTURE,candles.length);
-        const futureReturn=fi<candles.length?((candles[fe-1].close-candles[fi].close)/candles[fi].close*100):null;
-        results.push({i,similarity:combinedSim,futureReturn});
+        results.push({i,similarity:combinedSim});
         if(results.length>=P_MATCH*6) break;
       }
       results.sort((a,b)=>b.similarity-a.similarity);
       const deduped=[];
-      for(const r of results){if(deduped.some(s=>Math.abs(s.i-r.i)<minGap))continue;deduped.push(r);if(deduped.length>=P_MATCH*2)break;}
+      for(const res of results){if(deduped.some(s=>Math.abs(s.i-res.i)<minGap))continue;deduped.push(res);if(deduped.length>=P_MATCH*2)break;}
       const matches=deduped.slice(0,P_MATCH);
-      const valid=matches.filter(m=>m.futureReturn!==null);
-      if(valid.length<minSamples){done++;continue;}
-      const upCount=valid.filter(m=>m.futureReturn>0).length;
-      const downCount=valid.filter(m=>m.futureReturn<0).length;
-      const total=upCount+downCount;
+
+      // ── 原本方向邏輯：entry後 P_HOLD_BARS 根K線內，高/低先觸P_TP_PCT者勝 ──
+      let longWins=0, shortWins=0, timeouts=0;
+      matches.forEach(m=>{
+        const fi = m.i + P_WINDOW;  // entry K線（pattern結束後第1根）
+        if(fi >= candles.length){ timeouts++; return; }
+        const base = candles[fi].open || candles[fi].close;
+        let hitLong=false, hitShort=false;
+        for(let k=fi; k<Math.min(fi+P_HOLD_BARS+1, candles.length); k++){
+          const c = candles[k];
+          const upMove = (c.high - base) / base * 100;
+          const dnMove = (base - c.low)  / base * 100;
+          if(!hitLong  && upMove >= P_TP_PCT) hitLong  = true;
+          if(!hitShort && dnMove >= P_TP_PCT) hitShort = true;
+          if(hitLong || hitShort) break;
+        }
+        if(hitLong && !hitShort)       longWins++;
+        else if(hitShort && !hitLong)  shortWins++;
+        else                           timeouts++;
+      });
+
+      const total = matches.length;
       if(!total){done++;continue;}
-      const upPct=upCount/total*100, downPct=downCount/total*100;
-      let direction='',prob=0;
-      if(upPct>=thresh){direction='多';prob=upPct;}
-      else if(downPct>=thresh){direction='空';prob=downPct;}
-      else{done++;continue;}
-      const avgFuture=valid.reduce((a,m)=>a+m.futureReturn,0)/valid.length;
-      const avgSim=matches.reduce((a,m)=>a+m.similarity,0)/matches.length*100;
-      const lastPrice=candles[candles.length-1].close;
+      const upPct      = longWins  / total * 100;
+      const downPct    = shortWins / total * 100;
+      const timeoutPct = timeouts  / total * 100;
+      const avgSim     = matches.reduce((a,m)=>a+m.similarity,0)/matches.length*100;
+      const lastPrice  = candles[candles.length-1].close;
+      const fmt = n=>n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n>=1?n.toFixed(4):n.toFixed(6);
 
-      // NWE（Rational Quadratic Kernel，對齊TV）
-      const rqkH=8,rqkR=8,rqkX0=25,rqkATRLen=32,rqkCoef=2.7;
-      const nweSrc=candles.slice(-80).map(c=>c.close), nweLen=nweSrc.length;
-      const rqK=(i,h,r)=>Math.pow(1+(i*i)/(2*r*h*h),-r);
-      const nweVals=[];
-      for(let i=0;i<nweLen;i++){let cur=0,cum=0;const lk=Math.min(i+rqkX0,nweLen-1);for(let j=0;j<=lk;j++){const si=i-j;if(si<0)break;const w=rqK(j,rqkH,rqkR);cur+=nweSrc[si]*w;cum+=w;}nweVals.push(cum>0?cur/cum:nweSrc[i]);}
-      const atrSl=candles.slice(-rqkATRLen-1);let atrSum=0;for(let i=1;i<atrSl.length;i++)atrSum+=Math.max(atrSl[i].high-atrSl[i].low,Math.abs(atrSl[i].high-atrSl[i-1].close),Math.abs(atrSl[i].low-atrSl[i-1].close));
-      const rqkATR=atrSum/rqkATRLen, lastMid=nweVals[nweVals.length-1];
-      const tpPrice=direction==='多'?lastMid+rqkCoef*rqkATR:lastMid-rqkCoef*rqkATR;
-      const tpPct=direction==='多'?(tpPrice-lastPrice)/lastPrice*100:(lastPrice-tpPrice)/lastPrice*100;
-
-      const fmt=n=>n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n>=1?n.toFixed(4):n.toFixed(6);
-      scanResults.push({sym,direction,prob,upCount,downCount,avgFuture,lastPrice,tpPrice,tpPct,avgSim,fmt,samples:valid.length});
+      scanResults.push({sym, upPct, downPct, timeoutPct, longWins, shortWins, timeouts, samples:total, avgSim, lastPrice, fmt});
     } catch(e){}
     done++;
     await new Promise(r=>setTimeout(r,80));
   }
 
-  // 渲染結果
-  scanResults.sort((a,b)=>b.prob-a.prob);
-  const longs=scanResults.filter(r=>r.direction==='多'), shorts=scanResults.filter(r=>r.direction==='空');
-  document.getElementById('patternStatus').textContent=`完成 ${done} 隻 · 多 ${longs.length} 空 ${shorts.length}`;
+  // 以 max(向上%, 向下%) 降冪排序
+  scanResults.sort((a,b)=>Math.max(b.upPct,b.downPct)-Math.max(a.upPct,a.downPct));
+  document.getElementById('patternStatus').textContent=`完成 ${done} 隻 · 共 ${scanResults.length} 筆`;
   document.getElementById('patternProgress').style.display='none';
 
   if(!scanResults.length){
-    document.getElementById('patternResult').innerHTML='<div style="color:#94a3b8;font-size:12px;padding:16px">沒有符合條件的幣種</div>';
+    document.getElementById('patternResult').innerHTML='<div style="color:#94a3b8;font-size:12px;padding:16px">沒有結果</div>';
   } else {
     const rows=scanResults.map(r=>{
-      const isLong=r.direction==='多', c=isLong?'#059669':'#dc2626', bc=isLong?'#064e3b':'#450a0a';
-      const pBg=r.prob>=75?'#059669':r.prob>=65?'#d97706':'#64748b';
-      const tpC=r.tpPct>=0?'#059669':'#dc2626';
       const sym=r.sym.replace('USDT','');
-      return `<tr style="border-bottom:1px solid #f1f5f9">
-        <td style="padding:7px 10px;font-weight:700">${sym} <span style="display:inline-block;padding:1px 6px;border-radius:3px;font-size:10px;background:${bc};color:${c};font-weight:700">${r.direction}</span></td>
-        <td style="padding:7px 10px"><span style="font-weight:700;color:${pBg}">${r.prob.toFixed(1)}%</span> <span style="display:inline-block;width:60px;height:6px;background:#e2e8f0;border-radius:3px;vertical-align:middle;margin-left:4px"><span style="display:block;height:6px;border-radius:3px;background:${c};width:${r.prob}%"></span></span></td>
-        <td style="padding:7px 10px;color:#64748b">${r.samples}</td>
-        <td style="padding:7px 10px;color:#059669">${r.upCount}</td>
-        <td style="padding:7px 10px;color:#dc2626">${r.downCount}</td>
-        <td style="padding:7px 10px;color:${r.avgFuture>=0?'#059669':'#dc2626'}">${r.avgFuture>=0?'+':''}${r.avgFuture.toFixed(2)}%</td>
-        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace">$${r.fmt(r.lastPrice)}</td>
-        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;color:${tpC}">$${r.fmt(r.tpPrice)}</td>
-        <td style="padding:7px 10px;color:${tpC};font-weight:700">${r.tpPct>=0?'+':''}${r.tpPct.toFixed(2)}%</td>
-        <td style="padding:7px 10px;color:#94a3b8">${r.avgSim.toFixed(1)}%</td>
+      // 主方向顏色
+      const dominant = r.upPct >= r.downPct ? 'up' : 'down';
+      const upC   = r.upPct   >= 60 ? '#059669' : r.upPct   >= 50 ? '#d97706' : '#94a3b8';
+      const downC = r.downPct >= 60 ? '#dc2626' : r.downPct >= 50 ? '#d97706' : '#94a3b8';
+      const rowBg = dominant==='up' && r.upPct>=60 ? 'rgba(5,150,105,0.04)' :
+                    dominant==='down' && r.downPct>=60 ? 'rgba(220,38,38,0.04)' : '';
+      return `<tr style="border-bottom:1px solid #f1f5f9;background:${rowBg}">
+        <td style="padding:7px 10px;font-weight:700;font-size:12px">${sym}</td>
+        <td style="padding:7px 10px;font-weight:700;color:${upC};font-size:12px">${r.upPct.toFixed(1)}%</td>
+        <td style="padding:7px 10px;font-weight:700;color:${downC};font-size:12px">${r.downPct.toFixed(1)}%</td>
+        <td style="padding:7px 10px;color:#94a3b8;font-size:12px">${r.timeoutPct.toFixed(1)}%</td>
+        <td style="padding:7px 10px;color:#64748b;font-size:12px">${r.samples}</td>
+        <td style="padding:7px 10px;color:#94a3b8;font-size:12px">${r.avgSim.toFixed(1)}%</td>
+        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">$${r.fmt(r.lastPrice)}</td>
       </tr>`;
     }).join('');
     document.getElementById('patternResult').innerHTML=`
+      <div style="font-size:11px;color:#94a3b8;margin-bottom:8px">邏輯：pattern後 ${P_HOLD_BARS} 根K線內，高/低先觸 ±${P_TP_PCT}% 者勝；依最強方向排序</div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0">
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">幣種</th>
-          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">機率</th>
-          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">樣本</th>
-          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#059669">▲</th>
-          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#dc2626">▼</th>
-          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">後續均幅</th>
-          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">當前價</th>
-          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">止盈價</th>
-          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">止盈%</th>
+          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#059669">▲ 向上%</th>
+          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#dc2626">▼ 向下%</th>
+          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#94a3b8">⏱ 超時%</th>
+          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">樣本數</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">相似度</th>
+          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">當前價</th>
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>`;
