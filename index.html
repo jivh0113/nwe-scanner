@@ -1008,6 +1008,10 @@
         <button id="patternModeAll" onclick="setPatternMode('all')" style="font-size:11px;padding:3px 10px;border:none;border-radius:3px;background:#7c3aed;color:#fff;cursor:pointer;font-weight:600">全量</button>
         <button id="patternModeSelect" onclick="setPatternMode('select')" style="font-size:11px;padding:3px 10px;border:none;border-radius:3px;background:transparent;color:#64748b;cursor:pointer;font-weight:600">⭐ 精選</button>
       </div>
+      <select id="patternInterval" style="font-size:11px;padding:3px 6px;border:1px solid #e2e8f0;border-radius:4px;background:#fff;color:#374151;cursor:pointer;font-family:'JetBrains Mono',monospace">
+        <option value="1h" selected>1H</option>
+        <option value="30m">30M</option>
+      </select>
       <button onclick="runPatternScan()" id="patternBtn2" style="font-size:11px;padding:4px 14px;border:none;border-radius:4px;background:linear-gradient(135deg,#7c3aed,#4f46e5);color:#fff;cursor:pointer;font-weight:600">🔍 開始掃描</button>
     </div>
   </div>
@@ -7705,7 +7709,7 @@ function pcCalc() {
 
 <script>
 // ══════════ Pattern掃描 ══════════
-let _patternStop = false, _patternMode = 'all';
+let _patternStop = false, _patternMode = 'all', _patternInterval = '1h';
 // 幣種清單對齊主掃描工具 SYMS_1H / SYMS_SELECT_1H
 const PATTERN_SYMS_ALL = [
   'BTCUSDT','ETHUSDT','BNBUSDT','SOLUSDT','XRPUSDT','DOGEUSDT','NEARUSDT','WLDUSDT',
@@ -7720,8 +7724,8 @@ const PATTERN_SYMS_ALL = [
 ];
 const PATTERN_SYMS_SEL = ['BNBUSDT','VETUSDT','ETCUSDT','LTCUSDT','PENGUUSDT','MKRUSDT','WLDUSDT','PYTHUSDT','VIRTUALUSDT','NEARUSDT','JTOUSDT'];
 const P_WINDOW = 20, P_MATCH = 20;
-// 方向判斷常數（與主工具一致）
-const P_HOLD_BARS = 4, P_TP_PCT = 1.0;
+// 方向判斷常數（與主工具一致）；30m 用 HOLD_BARS=6（3小時），1h 用 4
+const P_HOLD_BARS_1H = 4, P_HOLD_BARS_30M = 6, P_TP_PCT = 1.0;
 
 function setPatternMode(m){
   _patternMode = m;
@@ -7741,14 +7745,17 @@ async function runPatternScan(){
   document.getElementById('patternProgress').style.display='';
   document.getElementById('patternStatus').textContent='掃描中...';
 
+  const pInterval = (document.getElementById('patternInterval')?.value) || '1h';
+  const P_HOLD_BARS = pInterval === '30m' ? P_HOLD_BARS_30M : P_HOLD_BARS_1H;
+
   const syms = _patternMode==='select' ? PATTERN_SYMS_SEL : PATTERN_SYMS_ALL;
   const scanResults = [];
   let done = 0;
 
-  // 取 BTC 最近 20 根 1h K線判斷大盤方向
+  // 取 BTC 最近 20 根 K線判斷大盤方向（使用與掃描相同的 interval）
   let btcTrend = 0; // 1=漲 -1=跌 0=未知
   try {
-    const btcR = await fetch('https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=20');
+    const btcR = await fetch(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${pInterval}&limit=20`);
     if(btcR.ok){
       const btcRaw = await btcR.json();
       if(btcRaw.length >= 10){
@@ -7767,12 +7774,12 @@ async function runPatternScan(){
     document.getElementById('patternProgress').textContent = `${sym} ${done+1}/${syms.length} · 已完成 ${scanResults.length} 筆`;
     try{
       const toCandles = raw=>raw.map(k=>({time:k[0],open:parseFloat(k[1]),high:parseFloat(k[2]),low:parseFloat(k[3]),close:parseFloat(k[4]),volume:parseFloat(k[5])}));
-      const r1 = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=1000`);
+      const r1 = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${pInterval}&limit=1000`);
       if(!r1.ok){done++;continue;}
       const raw1 = await r1.json();
       if(!raw1.length){done++;continue;}
       const ts1 = raw1[0][0];
-      const r2 = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=1000&endTime=${ts1-1}`);
+      const r2 = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${pInterval}&limit=1000&endTime=${ts1-1}`);
       const raw2 = r2.ok ? await r2.json() : [];
       const seen=new Set();
       const rawAll=[...raw2,...raw1].filter(k=>{if(seen.has(k[0]))return false;seen.add(k[0]);return true;}).sort((a,b)=>a[0]-b[0]);
@@ -7876,7 +7883,7 @@ async function runPatternScan(){
     document.getElementById('patternResult').innerHTML=`
       <div style="font-size:11px;margin-bottom:8px;padding:6px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <span style="color:${btcLabelC};font-weight:600">${btcLabel}</span>
-        <span style="color:#94a3b8">樣本≥10 · 勝率差距≥15% · 依最強方向排序</span>
+        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 樣本≥10 · 勝率差距≥15% · 依最強方向排序</span>
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0">
