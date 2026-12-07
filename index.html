@@ -7745,6 +7745,23 @@ async function runPatternScan(){
   const scanResults = [];
   let done = 0;
 
+  // 取 BTC 最近 20 根 1h K線判斷大盤方向
+  let btcTrend = 0; // 1=漲 -1=跌 0=未知
+  try {
+    const btcR = await fetch('https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=20');
+    if(btcR.ok){
+      const btcRaw = await btcR.json();
+      if(btcRaw.length >= 10){
+        const closes = btcRaw.map(k=>parseFloat(k[4]));
+        const half = Math.floor(closes.length/2);
+        const avg1 = closes.slice(0,half).reduce((a,b)=>a+b,0)/half;   // 前半段均值
+        const avg2 = closes.slice(half).reduce((a,b)=>a+b,0)/(closes.length-half); // 後半段均值
+        const chg = (closes[closes.length-1]-closes[0])/closes[0]*100;
+        btcTrend = chg > 1.5 ? 1 : chg < -1.5 ? -1 : 0;
+      }
+    }
+  } catch(e){ btcTrend = 0; }
+
   for(const sym of syms){
     if(_patternStop) break;
     document.getElementById('patternProgress').textContent = `${sym} ${done+1}/${syms.length} · 已完成 ${scanResults.length} 筆`;
@@ -7796,16 +7813,19 @@ async function runPatternScan(){
       // 直接呼叫單幣分析同款 calcUnifiedTPRate
       const unified = calcUnifiedTPRate(candles, matches, true);
       const {longWins, shortWins, timeouts, longPct, shortPct, timeoutRate, total} = unified;
-      if(!total || total < 5){done++;continue;}
+      if(!total || total < 10){done++;continue;}  // 樣本數門檻提高至10
       const upPct      = longPct;
       const downPct    = shortPct;
+      const gap        = Math.abs(upPct - downPct);
+      if(gap < 15){done++;continue;}              // 勝率差距 < 15% 視為方向不明，跳過
       const timeoutPct = timeoutRate;
       const avgSim     = matches.reduce((a,m)=>a+m.similarity,0)/matches.length*100;
+      const lowSimWarn = avgSim < 70;             // 平均相似度 < 70% 標記警告
       const lastPrice  = candles[candles.length-1].close;
       const fmt = n=>n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n>=1?n.toFixed(4):n.toFixed(6);
       const dominant = upPct >= downPct ? 'up' : 'down';
       const tpPrice = dominant==='up' ? lastPrice*(1+P_TP_PCT/100) : lastPrice*(1-P_TP_PCT/100);
-      scanResults.push({sym, upPct, downPct, timeoutPct, longWins, shortWins, timeouts, samples:matches.length, avgSim, lastPrice, tpPrice, dominant, fmt});
+      scanResults.push({sym, upPct, downPct, timeoutPct, longWins, shortWins, timeouts, samples:matches.length, avgSim, lowSimWarn, lastPrice, tpPrice, dominant, fmt});
     } catch(e){}
     done++;
     await new Promise(r=>setTimeout(r,80));
@@ -7819,28 +7839,45 @@ async function runPatternScan(){
   if(!scanResults.length){
     document.getElementById('patternResult').innerHTML='<div style="color:#94a3b8;font-size:12px;padding:16px">沒有結果</div>';
   } else {
+    // BTC 方向標籤（顯示在表格上方）
+    const btcLabel = btcTrend===1 ? '📈 BTC 偏多（近20根漲>1.5%）' : btcTrend===-1 ? '📉 BTC 偏空（近20根跌>1.5%）' : '➖ BTC 方向不明';
+    const btcLabelC = btcTrend===1 ? '#059669' : btcTrend===-1 ? '#dc2626' : '#94a3b8';
+
     const rows=scanResults.map(r=>{
       const sym=r.sym.replace('USDT','');
-      // 主方向顏色
       const dominant = r.dominant;
       const upC   = r.upPct   >= 60 ? '#059669' : r.upPct   >= 50 ? '#d97706' : '#94a3b8';
       const downC = r.downPct >= 60 ? '#dc2626' : r.downPct >= 50 ? '#d97706' : '#94a3b8';
-      const rowBg = dominant==='up' && r.upPct>=60 ? 'rgba(5,150,105,0.04)' :
+
+      // 逆勢警告：BTC漲但訊號做空，或BTC跌但訊號做多
+      const btcConflict = (btcTrend===1 && dominant==='down') || (btcTrend===-1 && dominant==='up');
+      const rowBg = btcConflict ? 'rgba(220,38,38,0.06)' :
+                    dominant==='up' && r.upPct>=60 ? 'rgba(5,150,105,0.04)' :
                     dominant==='down' && r.downPct>=60 ? 'rgba(220,38,38,0.04)' : '';
       const tpC = dominant==='up' ? '#059669' : '#dc2626';
+
+      // 警示標籤
+      const warns = [];
+      if(btcConflict) warns.push(`<span style="color:#dc2626;font-size:10px;font-weight:700">⚠逆勢</span>`);
+      if(r.lowSimWarn) warns.push(`<span style="color:#d97706;font-size:10px">低相似度</span>`);
+      const warnHtml = warns.length ? `<div style="margin-top:2px">${warns.join(' ')}</div>` : '';
+
       return `<tr style="border-bottom:1px solid #f1f5f9;background:${rowBg}">
-        <td style="padding:7px 10px;font-weight:700;font-size:12px;cursor:pointer;color:#2563eb;text-decoration:underline" onclick="document.getElementById('symbolSelect').value='${r.sym}';window._analysisCache=null;loadData();switchTab('scan')">${sym}</td>
+        <td style="padding:7px 10px;font-weight:700;font-size:12px;cursor:pointer;color:#2563eb;text-decoration:underline" onclick="document.getElementById('symbolSelect').value='${r.sym}';window._analysisCache=null;loadData();switchTab('scan')">${sym}${warnHtml}</td>
         <td style="padding:7px 10px;font-weight:700;color:${upC};font-size:12px">${r.upPct.toFixed(1)}%</td>
         <td style="padding:7px 10px;font-weight:700;color:${downC};font-size:12px">${r.downPct.toFixed(1)}%</td>
         <td style="padding:7px 10px;color:#94a3b8;font-size:12px">${r.timeoutPct.toFixed(1)}%</td>
-        <td style="padding:7px 10px;color:#64748b;font-size:12px">${r.samples}</td>
-        <td style="padding:7px 10px;color:#94a3b8;font-size:12px">${r.avgSim.toFixed(1)}%</td>
+        <td style="padding:7px 10px;color:${r.samples<15?'#d97706':'#64748b'};font-size:12px;font-weight:${r.samples<15?'600':'400'}">${r.samples}</td>
+        <td style="padding:7px 10px;color:${r.lowSimWarn?'#d97706':'#94a3b8'};font-size:12px;font-weight:${r.lowSimWarn?'600':'400'}">${r.avgSim.toFixed(1)}%</td>
         <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">$${r.fmt(r.lastPrice)}</td>
         <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:${tpC};font-weight:700">$${r.fmt(r.tpPrice)}</td>
       </tr>`;
     }).join('');
     document.getElementById('patternResult').innerHTML=`
-      <div style="font-size:11px;color:#94a3b8;margin-bottom:8px">邏輯：pattern後${P_HOLD_BARS}根K線內高低觸及${P_TP_PCT}%判斷方向（與單幣分析一致）；樣本≥5；依最強方向排序</div>
+      <div style="font-size:11px;margin-bottom:8px;padding:6px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <span style="color:${btcLabelC};font-weight:600">${btcLabel}</span>
+        <span style="color:#94a3b8">樣本≥10 · 勝率差距≥15% · 依最強方向排序</span>
+      </div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0">
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">幣種</th>
