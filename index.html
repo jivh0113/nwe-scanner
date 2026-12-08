@@ -7752,19 +7752,54 @@ async function runPatternScan(){
   const scanResults = [];
   let done = 0;
 
-  // 取 BTC 最近 20 根 K線判斷大盤方向（使用與掃描相同的 interval）
-  let btcTrend = 0; // 1=漲 -1=跌 0=未知
+  // 用 DTW pattern matching 預測 BTC 後續方向（與掃描幣種同套邏輯）
+  let btcTrend = 0; // 1=偏多 -1=偏空 0=未知
+  let btcLongPct = 0, btcShortPct = 0, btcSamples = 0;
   try {
-    const btcR = await fetch(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${pInterval}&limit=20`);
-    if(btcR.ok){
-      const btcRaw = await btcR.json();
-      if(btcRaw.length >= 10){
-        const closes = btcRaw.map(k=>parseFloat(k[4]));
-        const half = Math.floor(closes.length/2);
-        const avg1 = closes.slice(0,half).reduce((a,b)=>a+b,0)/half;   // 前半段均值
-        const avg2 = closes.slice(half).reduce((a,b)=>a+b,0)/(closes.length-half); // 後半段均值
-        const chg = (closes[closes.length-1]-closes[0])/closes[0]*100;
-        btcTrend = chg > 1.5 ? 1 : chg < -1.5 ? -1 : 0;
+    const btcR1 = await fetch(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${pInterval}&limit=1000`);
+    if(btcR1.ok){
+      const btcRaw1 = await btcR1.json();
+      if(btcRaw1.length >= P_WINDOW + P_HOLD_BARS + 10){
+        const ts1b = btcRaw1[0][0];
+        const btcR2 = await fetch(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${pInterval}&limit=1000&endTime=${ts1b-1}`);
+        const btcRaw2 = btcR2.ok ? await btcR2.json() : [];
+        const seenB=new Set();
+        const btcRawAll=[...btcRaw2,...btcRaw1].filter(k=>{if(seenB.has(k[0]))return false;seenB.add(k[0]);return true;}).sort((a,b)=>a[0]-b[0]);
+        const btcCandles = btcRawAll.map(k=>({time:k[0],open:parseFloat(k[1]),high:parseFloat(k[2]),low:parseFloat(k[3]),close:parseFloat(k[4])}));
+        // 跑 DTW
+        const normB = arr=>{const mn=Math.min(...arr),mx=Math.max(...arr);return mx===mn?arr.map(()=>0.5):arr.map(v=>(v-mn)/(mx-mn));};
+        const toPctB = c=>{const r=[];for(let i=1;i<c.length;i++)r.push((c[i].close-c[i-1].close)/c[i-1].close*100);return r;};
+        function pearsonB(a,b){const n=a.length;let ma=0,mb=0;for(let i=0;i<n;i++){ma+=a[i];mb+=b[i];}ma/=n;mb/=n;let num=0,da=0,db=0;for(let i=0;i<n;i++){num+=(a[i]-ma)*(b[i]-mb);da+=(a[i]-ma)**2;db+=(b[i]-mb)**2;}return(da&&db)?num/Math.sqrt(da*db):0;}
+        function dtwPctB(a,b){const n=a.length,m=b.length,w=Math.max(3,Math.floor(n*0.2)),INF=1e9,d=Array.from({length:n+1},()=>new Float32Array(m+1).fill(INF));d[0][0]=0;for(let i=1;i<=n;i++)for(let j=Math.max(1,i-w);j<=Math.min(m,i+w);j++){const c=Math.abs(a[i-1]-b[j-1]);d[i][j]=c+Math.min(d[i-1][j],d[i][j-1],d[i-1][j-1]);}return d[n][m]/Math.max(n,m);}
+        function dtwShapeB(a,b){const n=a.length,m=b.length,w=Math.max(3,Math.floor(n*0.2)),INF=1e9,d=Array.from({length:n+1},()=>new Float32Array(m+1).fill(INF));d[0][0]=0;for(let i=1;i<=n;i++)for(let j=Math.max(1,i-w);j<=Math.min(m,i+w);j++){const c=Math.abs(a[i-1]-b[j-1]);d[i][j]=c+Math.min(d[i-1][j],d[i][j-1],d[i-1][j-1]);}return d[n][m]/Math.max(n,m);}
+        const btcRecent=btcCandles.slice(-P_WINDOW), btcRecentPct=toPctB(btcRecent), btcRecentNorm=normB(btcRecent.map(c=>c.close));
+        const btcRTotal=btcRecentPct.reduce((a,b)=>a+b,0);
+        const btcSearchEnd=btcCandles.length-P_WINDOW-1, btcSearchStart=Math.max(0,btcSearchEnd-1500), btcMinGap=Math.max(3,Math.floor(P_WINDOW/2));
+        const btcMatches=[];
+        for(let i=btcSearchStart;i<btcSearchEnd;i+=3){
+          const seg=btcCandles.slice(i,i+P_WINDOW);
+          if(seg.length<P_WINDOW) continue;
+          const segPct=toPctB(seg), sTotal=segPct.reduce((a,b)=>a+b,0);
+          if(Math.abs(btcRTotal-sTotal)>12) continue;
+          if(pearsonB(btcRecentPct,segPct)<0.40) continue;
+          const sim=Math.max(0,1-dtwPctB(btcRecentPct,segPct)/3.0);
+          if(sim<0.30) continue;
+          const segNorm=normB(seg.map(c=>c.close));
+          const shapeSim=Math.max(0,1-dtwShapeB(btcRecentNorm,segNorm));
+          const combinedSim=sim*0.70+shapeSim*0.30;
+          if(combinedSim<0.35) continue;
+          btcMatches.push({i,similarity:combinedSim});
+          if(btcMatches.length>=P_MATCH*6) break;
+        }
+        btcMatches.sort((a,b)=>b.similarity-a.similarity);
+        const btcDeduped=[];
+        for(const res of btcMatches){if(btcDeduped.some(s=>Math.abs(s.i-res.i)<btcMinGap))continue;btcDeduped.push(res);if(btcDeduped.length>=P_MATCH*2)break;}
+        const btcTop=btcDeduped.slice(0,P_MATCH);
+        if(btcTop.length >= 5){
+          const btcUnified = calcUnifiedTPRate(btcCandles, btcTop, true);
+          btcLongPct = btcUnified.longPct; btcShortPct = btcUnified.shortPct; btcSamples = btcUnified.total;
+          if(btcSamples >= 5) btcTrend = btcLongPct > btcShortPct ? 1 : btcLongPct < btcShortPct ? -1 : 0;
+        }
       }
     }
   } catch(e){ btcTrend = 0; }
@@ -7847,7 +7882,7 @@ async function runPatternScan(){
     document.getElementById('patternResult').innerHTML='<div style="color:#94a3b8;font-size:12px;padding:16px">沒有結果</div>';
   } else {
     // BTC 方向標籤（顯示在表格上方）
-    const btcLabel = btcTrend===1 ? '📈 BTC 偏多（近20根漲>1.5%）' : btcTrend===-1 ? '📉 BTC 偏空（近20根跌>1.5%）' : '➖ BTC 方向不明';
+    const btcLabel = btcTrend===1 ? `📈 BTC 偏多（DTW預測 多${btcLongPct.toFixed(0)}% / 空${btcShortPct.toFixed(0)}%，${btcSamples}筆）` : btcTrend===-1 ? `📉 BTC 偏空（DTW預測 多${btcLongPct.toFixed(0)}% / 空${btcShortPct.toFixed(0)}%，${btcSamples}筆）` : '➖ BTC 方向不明（DTW樣本不足）';
     const btcLabelC = btcTrend===1 ? '#059669' : btcTrend===-1 ? '#dc2626' : '#94a3b8';
 
     const rows=scanResults.map(r=>{
