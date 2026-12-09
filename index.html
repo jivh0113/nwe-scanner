@@ -7764,8 +7764,8 @@ async function runPatternScan(){
         const btcR2 = await fetch(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${pInterval}&limit=1000&endTime=${ts1b-1}`);
         const btcRaw2 = btcR2.ok ? await btcR2.json() : [];
         const seenB=new Set();
-        const btcRawAll=[...btcRaw2,...btcRaw1].filter(k=>{if(seenB.has(k[0]))return false;seenB.add(k[0]);return true;}).sort((a,b)=>a[0]-b[0]);
-        const btcCandles = btcRawAll.map(k=>({time:k[0],open:parseFloat(k[1]),high:parseFloat(k[2]),low:parseFloat(k[3]),close:parseFloat(k[4])}));
+        const btcRawAll=[...btcRaw2,...btcRaw1].filter(k=>{if(seenB.has(k[0]))return false;seenB.add(k[0]);return true;}).sort((a,b)=>a[0]-b[0]).filter(k=>k[6]<Date.now());
+        const btcCandles =btcRawAll.map(k=>({time:k[0],open:parseFloat(k[1]),high:parseFloat(k[2]),low:parseFloat(k[3]),close:parseFloat(k[4])}));
         // 跑 DTW
         const normB = arr=>{const mn=Math.min(...arr),mx=Math.max(...arr);return mx===mn?arr.map(()=>0.5):arr.map(v=>(v-mn)/(mx-mn));};
         const toPctB = c=>{const r=[];for(let i=1;i<c.length;i++)r.push((c[i].close-c[i-1].close)/c[i-1].close*100);return r;};
@@ -7818,7 +7818,8 @@ async function runPatternScan(){
       const raw2 = r2.ok ? await r2.json() : [];
       const seen=new Set();
       const rawAll=[...raw2,...raw1].filter(k=>{if(seen.has(k[0]))return false;seen.add(k[0]);return true;}).sort((a,b)=>a[0]-b[0]);
-      const candles = toCandles(rawAll);
+      const liveClose = parseFloat(rawAll[rawAll.length-1][4]); // 即時價（含未收盤那根）
+      const candles = toCandles(rawAll.filter(k=>k[6]<Date.now())); // 形態只用已收盤K線，避免同一小時結果跳動
       if(candles.length < P_WINDOW + P_HOLD_BARS + 10){done++;continue;}
 
       // DTW helpers
@@ -7863,7 +7864,7 @@ async function runPatternScan(){
       const timeoutPct = timeoutRate;
       const avgSim     = matches.reduce((a,m)=>a+m.similarity,0)/matches.length*100;
       const lowSimWarn = avgSim < 70;             // 平均相似度 < 70% 標記警告
-      const lastPrice  = candles[candles.length-1].close;
+      const lastPrice  = liveClose;
       const fmt = n=>n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n>=1?n.toFixed(4):n.toFixed(6);
       const dominant = upPct >= downPct ? 'up' : 'down';
       const tpPrice = dominant==='up' ? lastPrice*(1+P_TP_PCT/100) : lastPrice*(1-P_TP_PCT/100);
