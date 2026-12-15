@@ -1098,6 +1098,19 @@
         <div style="color:#94a3b8;font-size:11px;padding:8px">監控未啟動</div>
       </div>
     </div>
+
+    <!-- 訊號勝率報表（吃滿兩欄）-->
+    <div style="grid-column:1 / -1;background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <span style="font-size:11px;font-weight:600;color:#64748b">📊 訊號勝率報表 <span style="font-size:10px;font-weight:400">（掃描出的訊號自動紀錄）</span></span>
+        <div style="display:flex;gap:6px">
+          <button onclick="sigLogEvaluate()" style="font-size:10px;padding:3px 10px;border:1px solid #059669;border-radius:4px;background:#f0fdf4;color:#059669;cursor:pointer">🔄 更新報表</button>
+          <button onclick="if(confirm('清空所有訊號紀錄？')){localStorage.removeItem(SIGLOG_KEY);renderSigReport([]);}" style="font-size:10px;padding:3px 8px;border:1px solid #e2e8f0;border-radius:4px;background:#fff;color:#94a3b8;cursor:pointer">清空</button>
+        </div>
+      </div>
+      <div id="sigReport" style="max-height:260px;overflow-y:auto"></div>
+    </div>
+
   </div>
 </div>
 
@@ -3298,6 +3311,104 @@ function t4ok(sym, isLong){
 }
 function t4dir(sym){ const t = window._t4[sym]; return t ? t.dir : null; }
 
+// ── 訊號紀錄與勝率報表 ──
+const SIGLOG_KEY = 'nwe_siglog_v1';
+function sigLogLoad(){ try{ return JSON.parse(localStorage.getItem(SIGLOG_KEY)||'[]'); }catch(e){ return []; } }
+function sigLogSave(a){ try{ localStorage.setItem(SIGLOG_KEY, JSON.stringify(a.slice(-1200))); }catch(e){} }
+function sigLogAdd(sym, isLong, entry, src){
+  if(!sym || !entry) return;
+  const s = String(sym).endsWith('USDT') ? String(sym) : String(sym)+'USDT';
+  const a = sigLogLoad();
+  const bar = Math.floor(Date.now()/(4*3600*1000));
+  if(a.some(x=>x.sym===s && x.dir===(isLong?1:-1) && x.bar===bar)) return;
+  a.push({ sym:s, dir:isLong?1:-1, entry:+entry, bar, ts:Date.now(), src:src||'掃描', res:null });
+  sigLogSave(a);
+}
+async function sigLogEvaluate(){
+  const a = sigLogLoad();
+  const pend = a.filter(x=>!x.res);
+  if(!pend.length){ renderSigReport(a); return; }
+  const syms = [...new Set(pend.map(x=>x.sym))];
+  for(const sym of syms){
+    let raw=null;
+    try{
+      const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=4h&limit=400`);
+      if(r.ok) raw = await r.json();
+    }catch(e){}
+    if(!raw) continue;
+    const cs = raw.map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4]}));
+    a.forEach(x=>{
+      if(x.res || x.sym!==sym) return;
+      let i = cs.findIndex(c=>c.t >= x.ts);
+      if(i < 0) return;
+      if(i + 4 >= cs.length) return;              // 還沒滿 4 根，下次再算
+      const base = x.entry || cs[i].o;
+      let done = false;
+      for(let k=i; k<=i+4; k++){
+        const fav = x.dir>0 ? (cs[k].h-base)/base : (base-cs[k].l)/base;
+        const adv = x.dir>0 ? (base-cs[k].l)/base : (cs[k].h-base)/base;
+        if(adv >= 0.02){ x.res='SL'; x.pct=-2; done=true; break; }
+        if(fav >= 0.01){ x.res='TP'; x.pct=1; done=true; break; }
+      }
+      if(!done){
+        const c = cs[Math.min(i+4, cs.length-1)];
+        x.pct = (x.dir>0 ? c.c-base : base-c.c)/base*100;
+        x.res = '超時';
+      }
+    });
+  }
+  sigLogSave(a);
+  renderSigReport(a);
+}
+function renderSigReport(a){
+  const el = document.getElementById('sigReport');
+  if(!el) return;
+  a = a || sigLogLoad();
+  const done = a.filter(x=>x.res);
+  if(!a.length){
+    el.innerHTML = '<div style="color:#94a3b8;font-size:11px;padding:8px">還沒有紀錄。掃描出訊號後會自動記下來，之後按「更新報表」就會結算勝率。</div>';
+    return;
+  }
+  const byDay = {};
+  done.forEach(x=>{
+    const d = new Date(x.ts);
+    const key = d.getFullYear()+'/'+(d.getMonth()+1)+'/'+d.getDate();
+    byDay[key] = byDay[key] || {n:0,tp:0,sl:0,sum:0};
+    byDay[key].n++;
+    if(x.res==='TP') byDay[key].tp++;
+    if(x.res==='SL') byDay[key].sl++;
+    byDay[key].sum += x.pct;
+  });
+  const days = Object.entries(byDay).sort((a,b)=> a[0]<b[0]?1:-1).slice(0,14);
+  const totN=done.length, totTp=done.filter(x=>x.res==='TP').length, totSl=done.filter(x=>x.res==='SL').length;
+  const winRate = totN?Math.round(totTp/totN*100):0;
+  const avgPct = totN?(done.reduce((s,x)=>s+x.pct,0)/totN):0;
+  const wc = winRate>=55?'#059669':winRate>=45?'#d97706':'#dc2626';
+  const rows = days.map(([d,s])=>{
+    const r = Math.round(s.tp/s.n*100);
+    const c = r>=55?'#059669':r>=45?'#d97706':'#dc2626';
+    return `<tr style="border-top:1px solid #f1f5f9">
+      <td style="padding:4px;color:#64748b">${d}</td>
+      <td style="padding:4px">${s.n}</td>
+      <td style="padding:4px;color:#059669">${s.tp}</td>
+      <td style="padding:4px;color:#dc2626">${s.sl}</td>
+      <td style="padding:4px;color:${c};font-weight:700">${r}%</td>
+      <td style="padding:4px;color:${s.sum>=0?'#059669':'#dc2626'}">${s.sum>=0?'+':''}${(s.sum/s.n).toFixed(1)}%</td>
+    </tr>`;
+  }).join('');
+  const pendN = a.length - done.length;
+  el.innerHTML = `
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:6px;flex-wrap:wrap">
+      <span style="font-size:16px;font-weight:700;color:${wc}">勝率 ${winRate}%</span>
+      <span style="font-size:11px;color:#64748b">已結算 ${totN} 筆（止盈 ${totTp} / 停損 ${totSl}）· 平均 ${avgPct>=0?'+':''}${avgPct.toFixed(2)}% · 待結算 ${pendN}</span>
+    </div>
+    <table style="width:100%;border-collapse:collapse;font-size:11px">
+      <tr style="color:#94a3b8;font-size:10px"><td style="padding:3px 4px">日期</td><td>筆數</td><td>止盈</td><td>停損</td><td>勝率</td><td>平均</td></tr>
+      ${rows || '<tr><td colspan="6" style="padding:6px;color:#94a3b8">還沒有結算完成的訊號</td></tr>'}
+    </table>
+    <div style="margin-top:6px;font-size:10px;color:#94a3b8">結算規則：4H 內先觸 +1% 算止盈、先觸 −2% 算停損，滿 4 根未達則以收盤計。紀錄存在這台裝置的瀏覽器。</div>`;
+}
+
 function runAI() {
   if (!allCandles.length) return;
   // matches 可以為空，仍可執行指標分析
@@ -5440,6 +5551,7 @@ async function runScan() {
       if(sig && sig !== null){
         if(!t4ok(sym, sig.isLong)) { t4skip++; return; }   // 逆 4H 趨勢不列
         results.push({sym,...sig});
+        sigLogAdd(sym, sig.isLong, sig.last, 'RQK');
       }
     });
     const pct=Math.round(done/cryptoSyms.length*100);
@@ -5818,6 +5930,7 @@ async function runCombinedScan() {
         const liqR2=tot2>=5?Math.round(liq2h2/tot2*100):null;
         if(p2h2!==null && p2h2>=50 && t4ok(sym, crossDir)){
           const crossTp=crossDir?realPrice*1.01:realPrice*0.99;
+          sigLogAdd(sym, crossDir, realPrice, '綜合');
           results.push({
             sym, isLong:crossDir, stars:'★☆☆', starColor:'#aaa',
             stBull:crossDir, sigCount:'NWE'+(crossDir?'↑':'↓'),
@@ -5910,6 +6023,7 @@ async function runCombinedScan() {
         const liqR3=tot3>=5?Math.round(liq3/tot3*100):null;
         if(((p1h3!==null&&p1h3>=60)||(p2h3!==null&&p2h3>=60)) && t4ok(sym, rqDir)){
           const rqTp=rqDir?realPrice*1.01:realPrice*0.99;
+          sigLogAdd(sym, rqDir, realPrice, '綜合');
           results.push({
             sym, isLong:rqDir, stars:'★☆☆', starColor:'#aaa',
             stBull:rqDir, sigCount:'RQ'+(rqDir?'↑':'↓'),
@@ -6077,6 +6191,7 @@ async function runCombinedScan() {
         : (sigPrice - realPrice) / sigPrice * 100;
       if(Math.abs(distPct) > 1.0) return;
       if(!t4ok(sym, isL)) return;   // 逆 4H 趨勢不列
+      sigLogAdd(sym, isL, realPrice, '趨勢');
       results.push({ sym, isLong:isL, stars, starColor, stBull, sigCount,
         price:realPrice, tp1, tp2, tp3, sl, prob1h, prob2h, liqRate, sigPrice, distPct,
         fibLow:fib618, fibHigh:fib382, inFib,
@@ -6814,8 +6929,8 @@ async function runLuxScan() {
         const mss4hDir = (tf !== '4h') ? calc4hMSSLast(raw4h) : null;
         const entry = { sym: sym.replace('USDT',''), price: curClose, nweMid, actualDir, time: sigTime, structBot, isLong: longSignal, mss4h: mss4hDir };
         if (!t4ok(sym, longSignal)) { /* 逆 4H 趨勢不列 */ }
-        else if (longSignal) bullResults.push(entry);
-        else bearResults.push(entry);
+        else if (longSignal) { bullResults.push(entry); sigLogAdd(sym, true, curClose, 'NWE'); }
+        else { bearResults.push(entry); sigLogAdd(sym, false, curClose, 'NWE'); }
       });
 
       if(status) status.textContent=`${tf} ${done}/${syms.length}`;
@@ -6938,6 +7053,7 @@ function switchTab(tab) {
   [tabScan, tabMonitor, tabNwe].forEach(b=>{
     b.style.background='transparent'; b.style.color='#94a3b8'; b.style.fontWeight='';
   });
+  if(tab === 'monitor') { try{ renderSigReport(); }catch(e){} }
   if(tab === 'scan') {
     mainPanel.style.display  = '';
     tabScan.style.background = '#d97706';
@@ -7025,6 +7141,8 @@ function startMonitor() {
   document.getElementById('monitorToggleBtn').style.borderColor = '#dc2626';
 
   // 立即執行一次
+  sigLogEvaluate();
+  monitorTimers.push(setInterval(sigLogEvaluate, 15 * 60 * 1000));
   runAlertScan();
   runTop10Scan();
   runStrengthScan();
@@ -8013,6 +8131,7 @@ async function runPatternScan(){
       const fmt = n=>n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n>=1?n.toFixed(4):n.toFixed(6);
       const dominant = upPct >= downPct ? 'up' : 'down';
       if(!t4ok(sym, dominant==='up')){ done++; continue; }   // 逆 4H 趨勢不列
+      sigLogAdd(sym, dominant==='up', lastPrice, 'Pattern');
       const tpPrice = dominant==='up' ? lastPrice*(1+P_TP_PCT/100) : lastPrice*(1-P_TP_PCT/100);
       scanResults.push({sym, upPct, downPct, timeoutPct, longWins, shortWins, timeouts, samples:matches.length, avgSim, lowSimWarn, lastPrice, tpPrice, dominant, fmt});
     } catch(e){}
