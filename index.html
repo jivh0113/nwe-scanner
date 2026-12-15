@@ -3332,14 +3332,14 @@ async function sigLogEvaluate(){
   for(const sym of syms){
     let raw=null;
     try{
-      const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=4h&limit=400`);
+      const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=1000`);
       if(r.ok) raw = await r.json();
     }catch(e){}
     if(!raw) continue;
     const cs = raw.map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4]}));
     a.forEach(x=>{
       if(x.res || x.sym!==sym) return;
-      let i = cs.findIndex(c=>c.t >= x.ts);
+      let i = cs.findIndex(c=>c.t > x.ts);   // 從訊號之後的第一根開始算
       if(i < 0) return;
       if(i + 4 >= cs.length) return;              // 還沒滿 4 根，下次再算
       const base = x.entry || cs[i].o;
@@ -3406,7 +3406,7 @@ function renderSigReport(a){
       <tr style="color:#94a3b8;font-size:10px"><td style="padding:3px 4px">日期</td><td>筆數</td><td>止盈</td><td>停損</td><td>勝率</td><td>平均</td></tr>
       ${rows || '<tr><td colspan="6" style="padding:6px;color:#94a3b8">還沒有結算完成的訊號</td></tr>'}
     </table>
-    <div style="margin-top:6px;font-size:10px;color:#94a3b8">結算規則：4H 內先觸 +1% 算止盈、先觸 −2% 算停損，滿 4 根未達則以收盤計。紀錄存在這台裝置的瀏覽器。</div>`;
+    <div style="margin-top:6px;font-size:10px;color:#94a3b8">結算規則：1H 內先觸 +1% 算止盈、先觸 −2% 算停損，滿 4 根（4 小時）未達則以收盤計。紀錄存在這台裝置的瀏覽器。</div>`;
 }
 
 function runAI() {
