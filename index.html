@@ -3265,6 +3265,39 @@ function calcDirection(ind, upCount, downCount, validMatches) {
   return { direction, bullScore, bearScore, bullPct };
 }
 
+// ── 4H 趨勢濾網（EMA200）：掃描與監控共用 ──
+window._t4 = window._t4 || {};
+function _trendSyms(){
+  return Array.from(document.querySelectorAll('#symbolSelect option'))
+    .map(o=>o.value).filter(v=>v && v.endsWith('USDT'));
+}
+async function loadTrend4h(syms){
+  syms = syms && syms.length ? syms : _trendSyms();
+  const now = Date.now();
+  const todo = syms.filter(s => !window._t4[s] || now - window._t4[s].ts > 10*60*1000);
+  const B = 12;
+  for(let i=0;i<todo.length;i+=B){
+    const batch = todo.slice(i,i+B);
+    const raws = await Promise.all(batch.map(sym =>
+      fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=4h&limit=260`)
+        .then(r=>r.ok?r.json():null).catch(()=>null)));
+    raws.forEach((raw,j)=>{
+      const sym = batch[j];
+      if(!raw || raw.length < 60) return;
+      const cs = raw.map(k=>parseFloat(k[4]));
+      let k = 2/201, v = cs[0];
+      for(const x of cs) v = x*k + v*(1-k);
+      window._t4[sym] = { dir: cs[cs.length-1] > v ? 'long' : 'short', ts: now };
+    });
+  }
+}
+function t4ok(sym, isLong){
+  const t = window._t4[sym];
+  if(!t) return true;                 // 沒資料就不濾
+  return isLong ? t.dir === 'long' : t.dir === 'short';
+}
+function t4dir(sym){ const t = window._t4[sym]; return t ? t.dir : null; }
+
 function runAI() {
   if (!allCandles.length) return;
   // matches 可以為空，仍可執行指標分析
@@ -5388,6 +5421,8 @@ async function runScan() {
   const results=[];
   const BATCH=12;
   let done=0;
+  let t4skip=0;
+  await loadTrend4h(cryptoSyms);
 
   for(let i=0;i<cryptoSyms.length;i+=BATCH){
     const batch=cryptoSyms.slice(i,i+BATCH);
@@ -5402,7 +5437,10 @@ async function runScan() {
       const sym=batch[j];
       done++;
       const sig=calcRQKSignal(raw);
-      if(sig && sig !== null) results.push({sym,...sig});
+      if(sig && sig !== null){
+        if(!t4ok(sym, sig.isLong)) { t4skip++; return; }   // 逆 4H 趨勢不列
+        results.push({sym,...sig});
+      }
     });
     const pct=Math.round(done/cryptoSyms.length*100);
     progBar.style.width=pct+'%';
@@ -5413,8 +5451,9 @@ async function runScan() {
   results.sort((a,b)=>b.tpRate-a.tpRate||a.liqRate-b.liqRate);
 
   if(results.length===0){
-    result.innerHTML='<div style="color:#94a3b8;font-size:12px;padding:8px;text-align:center">目前無 RQK 訊號</div>';
+    result.innerHTML=`<div style="color:#94a3b8;font-size:12px;padding:8px;text-align:center">目前無 RQK 訊號${t4skip?`（已濾除 ${t4skip} 筆逆 4H 趨勢訊號）`:''}</div>`;
   } else {
+    if(t4skip) status.textContent = `${done}/${cryptoSyms.length} · 濾除 ${t4skip} 筆逆勢`;
     const fmt2 = n => n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n.toFixed(4);
 
     const rows=results.map(r=>{
@@ -5616,6 +5655,7 @@ async function runBtcBacktest() {
 }
 
 async function runCombinedScan() {
+  await loadTrend4h();
   const btn = document.getElementById('combinedBtn');
   btn.disabled = true; btn.textContent = '掃描中...';
 
@@ -5776,7 +5816,7 @@ async function runCombinedScan() {
         const p1h2=tot2>=5?Math.round(hits1h2/tot2*100):null;
         const p2h2=tot2>=5?Math.round(hits2h2/tot2*100):null;
         const liqR2=tot2>=5?Math.round(liq2h2/tot2*100):null;
-        if(p2h2!==null && p2h2>=50){
+        if(p2h2!==null && p2h2>=50 && t4ok(sym, crossDir)){
           const crossTp=crossDir?realPrice*1.01:realPrice*0.99;
           results.push({
             sym, isLong:crossDir, stars:'★☆☆', starColor:'#aaa',
@@ -5868,7 +5908,7 @@ async function runCombinedScan() {
         const p1h3=tot3>=5?Math.round(hits1h3/tot3*100):null;
         const p2h3=tot3>=5?Math.round(hits2h3/tot3*100):null;
         const liqR3=tot3>=5?Math.round(liq3/tot3*100):null;
-        if((p1h3!==null&&p1h3>=60)||(p2h3!==null&&p2h3>=60)){
+        if(((p1h3!==null&&p1h3>=60)||(p2h3!==null&&p2h3>=60)) && t4ok(sym, rqDir)){
           const rqTp=rqDir?realPrice*1.01:realPrice*0.99;
           results.push({
             sym, isLong:rqDir, stars:'★☆☆', starColor:'#aaa',
@@ -6036,6 +6076,7 @@ async function runCombinedScan() {
         ? (realPrice - sigPrice) / sigPrice * 100
         : (sigPrice - realPrice) / sigPrice * 100;
       if(Math.abs(distPct) > 1.0) return;
+      if(!t4ok(sym, isL)) return;   // 逆 4H 趨勢不列
       results.push({ sym, isLong:isL, stars, starColor, stBull, sigCount,
         price:realPrice, tp1, tp2, tp3, sl, prob1h, prob2h, liqRate, sigPrice, distPct,
         fibLow:fib618, fibHigh:fib382, inFib,
@@ -6230,6 +6271,7 @@ async function runCombinedScan() {
 
 
 async function runTrendScan() {
+  await loadTrend4h();
   const btn = document.getElementById('trendBtn');
   btn.disabled = true; btn.textContent = '掃描中...';
 
@@ -6400,6 +6442,7 @@ function getSignalMarks(sym, tpPct) {
 }
 
 async function runLuxScan() {
+  await loadTrend4h();
   const btn1 = document.getElementById('luxBtn');
   const btn2 = document.getElementById('luxBtn2');
   if(btn1) { btn1.disabled=true; btn1.textContent='掃描中...'; }
@@ -6770,7 +6813,8 @@ async function runLuxScan() {
 
         const mss4hDir = (tf !== '4h') ? calc4hMSSLast(raw4h) : null;
         const entry = { sym: sym.replace('USDT',''), price: curClose, nweMid, actualDir, time: sigTime, structBot, isLong: longSignal, mss4h: mss4hDir };
-        if (longSignal) bullResults.push(entry);
+        if (!t4ok(sym, longSignal)) { /* 逆 4H 趨勢不列 */ }
+        else if (longSignal) bullResults.push(entry);
         else bearResults.push(entry);
       });
 
@@ -7021,6 +7065,7 @@ function clearMonitorAlerts() {
 // ── 異常漲跌掃描 ──
 async function runAlertScan() {
   const syms = getMonitorSyms();
+  await loadTrend4h(syms);
   const BATCH = 10;
   for(let i = 0; i < syms.length; i += BATCH) {
     if(!monitorRunning) break;
@@ -7043,6 +7088,7 @@ async function runAlertScan() {
 
       const dir = pct3 >= ALERT_SURGE_PCT ? '_up' : pct3 <= -ALERT_SURGE_PCT ? '_dn' : null;
       if(!dir) return;
+      if(!t4ok(sym, dir === '_up')) return;   // 逆 4H 趨勢不發警報
 
       const coolKey = sym + dir;
       const lastAlert = alertCooldown[coolKey] || 0;
@@ -7282,6 +7328,7 @@ async function fapiGet(path){
 }
 async function runOIScan() {
   const syms = getMonitorSyms();
+  await loadTrend4h(syms);
   const BATCH = 5;
   for(let i = 0; i < syms.length; i += BATCH) {
     if(!monitorRunning) break;
@@ -7315,6 +7362,7 @@ async function runOIScan() {
       // 同向確認
       const oiUp = oiPct > 0, priceUp = pricePct > 0;
       if(oiUp !== priceUp) return;
+      if(!t4ok(sym, oiUp)) return;   // 逆 4H 趨勢不發警報
 
       const dir = oiUp ? '_oi_up' : '_oi_dn';
       const coolKey = sym + dir;
@@ -7848,6 +7896,7 @@ async function runPatternScan(){
   const syms = _patternMode==='select' ? PATTERN_SYMS_SEL : PATTERN_SYMS_ALL;
   const scanResults = [];
   let done = 0;
+  await loadTrend4h(syms);
 
   // 用 DTW pattern matching 預測 BTC 後續方向（與掃描幣種同套邏輯）
   let btcTrend = 0; // 1=偏多 -1=偏空 0=未知
@@ -7963,6 +8012,7 @@ async function runPatternScan(){
       const lastPrice  = candles[candles.length-1].close;
       const fmt = n=>n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n>=1?n.toFixed(4):n.toFixed(6);
       const dominant = upPct >= downPct ? 'up' : 'down';
+      if(!t4ok(sym, dominant==='up')){ done++; continue; }   // 逆 4H 趨勢不列
       const tpPrice = dominant==='up' ? lastPrice*(1+P_TP_PCT/100) : lastPrice*(1-P_TP_PCT/100);
       scanResults.push({sym, upPct, downPct, timeoutPct, longWins, shortWins, timeouts, samples:matches.length, avgSim, lowSimWarn, lastPrice, tpPrice, dominant, fmt});
     } catch(e){}
