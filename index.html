@@ -8047,11 +8047,11 @@ async function runPatternScan(){
           if(Math.abs(btcRTotal-sTotal)>12) continue;
           if(pearsonB(btcRecentPct,segPct)<0.40) continue;
           const sim=Math.max(0,1-dtwPctB(btcRecentPct,segPct)/3.0);
-          if(sim<0.30) continue;
+          if(sim<0.50) continue;
           const segNorm=normB(seg.map(c=>c.close));
           const shapeSim=Math.max(0,1-dtwShapeB(btcRecentNorm,segNorm));
           const combinedSim=sim*0.70+shapeSim*0.30;
-          if(combinedSim<0.35) continue;
+          if(combinedSim<0.55) continue;
           btcMatches.push({i,similarity:combinedSim});
           if(btcMatches.length>=P_MATCH*6) break;
         }
@@ -8104,10 +8104,10 @@ async function runPatternScan(){
         if(Math.abs(rTotal-sTotal)>12) continue;
         if(pearsonF(recentPct,segPct)<0.40) continue;
         const sim=Math.max(0,1-dtwPctF(recentPct,segPct)/3.0);
-        if(sim<0.30) continue;
+        if(sim<0.50) continue;
         const shapeSim=Math.max(0,1-dtwF(recentNorm,norm(seg.map(c=>c.close))));
         const combinedSim=sim*0.70+shapeSim*0.30;
-        if(combinedSim<0.35) continue;
+        if(combinedSim<0.55) continue;
         results.push({i,similarity:combinedSim});
         if(results.length>=P_MATCH*6) break;
       }
@@ -8126,7 +8126,8 @@ async function runPatternScan(){
       if(gap < 15){done++;continue;}              // 勝率差距 < 15% 視為方向不明，跳過
       const timeoutPct = timeoutRate;
       const avgSim     = matches.reduce((a,m)=>a+m.similarity,0)/matches.length*100;
-      const lowSimWarn = avgSim < 70;             // 平均相似度 < 70% 標記警告
+      if(avgSim < 75){done++;continue;}           // 平均相似度 < 75% 直接不列
+      const lowSimWarn = avgSim < 82;             // 75~82% 仍標記提醒
       const lastPrice  = candles[candles.length-1].close;
       const fmt = n=>n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n>=1?n.toFixed(4):n.toFixed(6);
       const dominant = upPct >= downPct ? 'up' : 'down';
@@ -8184,7 +8185,7 @@ async function runPatternScan(){
     document.getElementById('patternResult').innerHTML=`
       <div style="font-size:11px;margin-bottom:8px;padding:6px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <span style="color:${btcLabelC};font-weight:600">${btcLabel}</span>
-        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 樣本≥10 · 勝率差距≥15% · 依最強方向排序</span>
+        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 樣本≥10 · 勝率差距≥15% · 相似度≥75% · 依最強方向排序</span>
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0">
