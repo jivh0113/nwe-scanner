@@ -4397,6 +4397,16 @@ function renderContractSection(ind, direction, bullScore, bearScore, upCount, do
               ${validMatches.length>=20?'🟢 較高可信':validMatches.length>=10?'🟢 中等可信':'🟡 偏低可信'}（${validMatches.length}筆）
             </span>
           </div>
+          ${(()=>{
+            const px = entry, e2 = (typeof ema200==='number' && ema200>0) ? ema200 : null;
+            if (e2===null || !px) return '';
+            const up = px > e2;
+            const against = (isLong && !up) || (isShort && up);
+            if (!against) return '';
+            return `<div style="margin-bottom:8px;padding:8px 10px;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;font-size:12px;color:#b91c1c;line-height:1.6">
+              ⛔ 逆勢提醒：現價在 4H EMA200 ${up?'之上':'之下'}，這個方向是逆勢單。回測顯示逆勢進場的期望值明顯較差，建議等回踩均線再進場。
+            </div>`;
+          })()}
           <div style="font-size:13px;line-height:2.1;color:#1e293b">
             方向 <b style="color:${dirColor}">${dirLabel}</b><br>
             進場 <b>$${fmt(entry)}</b><br>
@@ -4477,8 +4487,12 @@ async function runStrategyBacktest(silent=false) {
   }
 
   const ind      = calcIndicators(allCandles, windowSize);
-  const isLongDir = ind.rqkBullish; // 用RQK方向決定做多/空
-  const leverage = 50;
+  const isLongDir = ind.rqkBullish; // 僅用於文案
+  const useFilter = window._btFilter !== false;   // 預設：順勢才做
+  const leverage  = window._btLev || 20;
+  // 4H EMA200 趨勢線（濾網用）
+  const _e200 = (()=>{ const cs=allCandles.map(c=>c.close); let k=2/201, v=cs[0], out=[];
+    for (const x of cs){ v=x*k+v*(1-k); out.push(v); } return out; })();
   const fmt = n => n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n.toFixed(4);
 
   const trades = [];
@@ -4536,9 +4550,6 @@ async function runStrategyBacktest(silent=false) {
     const brkUp  = prevC<prevMidV && lastC>rqkMidV;
     const brkDn  = prevC>prevMidV && lastC<rqkMidV;
 
-    const isLong2 = rqkBull;
-    // 只計算跟當前方向一致的進場點
-    if (isLong2 !== isLongDir) continue;
 
     // Key Levels（簡化：前高前低）
     const recentH = Math.max(...seg.slice(-20).map(c=>c.high));
@@ -4568,9 +4579,14 @@ async function runStrategyBacktest(silent=false) {
       isShootingStar:false, isBearEngulf:false,
       histLast:histV, histPrev:macdPV,
     };
-    // isLong2 already set above
     const entry  = seg[seg.length-1].close;
 
+    for (const isLong2 of [true, false]) {
+    // 趨勢濾網：只做跟 EMA200 同向的單
+    if (useFilter) {
+      const above = allCandles[i].close > _e200[i];
+      if (isLong2 !== above) continue;
+    }
     // 三核心條件
     const c1 = isLong2
       ? (segInd.inSupportZone||segInd.klBearTrap||segInd.rqkConfirmGreen)
@@ -4598,7 +4614,7 @@ async function runStrategyBacktest(silent=false) {
       const c = allCandles[k];
       const fav = isLong2?(c.high-base)/base*100:(base-c.low)/base*100;
       const adv = isLong2?(base-c.low)/base*100:(c.high-base)/base*100;
-      if (adv >= LIQ_PCT) { outcome='liquidated'; exitBar=k-fi; pnl=-100; break; }
+      if (adv >= LIQ_PCT) { outcome='liquidated'; exitBar=k-fi; pnl=-Math.min(100, LIQ_PCT*leverage); break; }
       if (fav >= TP_PCT)  { outcome='tp_hit';     exitBar=k-fi; pnl=TP_PCT*leverage; break; }
     }
     if (outcome==='timeout') {
@@ -4613,6 +4629,7 @@ async function runStrategyBacktest(silent=false) {
                     segInd.rqkConfirmGreen?'3根確認↑':segInd.rqkConfirmRed?'3根確認↓':'其他';
     trades.push({ date, isLong:isLong2, entry:base, outcome, exitBar, pnl,
       c1Result:c1, c2Result:c2, c3Result:c3, sigType });
+    }
   }
 
   const total    = trades.length;
@@ -4625,6 +4642,13 @@ async function runStrategyBacktest(silent=false) {
 
   const winColor  = parseFloat(winRate)>=60?'#059669':parseFloat(winRate)>=45?'#d97706':'#dc2626';
   const pnlColor  = totalPnl>=0?'#059669':'#dc2626';
+  // 期望值與獲利因子（用槓桿後的單筆損益計算）
+  const expectPct = total>0 ? totalPnl/total : 0;
+  const grossWin  = trades.filter(t=>t.pnl>0).reduce((s,t)=>s+t.pnl,0);
+  const grossLoss = Math.abs(trades.filter(t=>t.pnl<0).reduce((s,t)=>s+t.pnl,0));
+  const pfVal     = grossLoss>0 ? grossWin/grossLoss : (grossWin>0?99:0);
+  let _streak=0,_maxStreak=0;
+  trades.forEach(t=>{ if(t.pnl<0){_streak++; _maxStreak=Math.max(_maxStreak,_streak);} else _streak=0; });
 
   const fmt3 = n => n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n.toFixed(4);
   const rows = trades.slice(-20).reverse().map(t => {
@@ -4651,8 +4675,18 @@ async function runStrategyBacktest(silent=false) {
 
   result.innerHTML = `
     <div style="background:#f8fafc;border-radius:8px;padding:10px;border:1px solid #e2e8f0;margin-bottom:8px">
-      <div style="font-size:11px;color:#475569;margin-bottom:8px">
-        策略回測（${isLongDir?'做多':'做空'} · 三核心條件 · ${HOLD_BARS}根K線 · 最近800根）
+      <div style="font-size:11px;color:#475569;margin-bottom:6px">
+        策略回測（雙向 · 三核心條件 · ${HOLD_BARS}根K線 · 最近800根）
+      </div>
+      <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
+        <button onclick="window._btFilter=${useFilter?'false':'true'};window._btStratCache=null;runStrategyBacktest();"
+          style="font-size:10px;padding:3px 8px;border-radius:4px;border:1px solid ${useFilter?'#059669':'#cbd5e1'};background:${useFilter?'#f0fdf4':'#fff'};color:${useFilter?'#059669':'#64748b'};cursor:pointer">
+          ${useFilter?'✅ 順勢（EMA200）':'⭕ 全部訊號'}
+        </button>
+        <button onclick="window._btLev=${leverage===20?50:20};window._btStratCache=null;runStrategyBacktest();"
+          style="font-size:10px;padding:3px 8px;border-radius:4px;border:1px solid #cbd5e1;background:#fff;color:#64748b;cursor:pointer">
+          ${leverage}x 槓桿
+        </button>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">
         <div style="background:#fff;border-radius:6px;padding:8px;border:1px solid #e2e8f0;text-align:center">
@@ -4661,14 +4695,16 @@ async function runStrategyBacktest(silent=false) {
           <div style="font-size:10px;color:#64748b">${wins}止盈 ${liqs}強平 ${timeouts}超時</div>
         </div>
         <div style="background:#fff;border-radius:6px;padding:8px;border:1px solid #e2e8f0;text-align:center">
-          <div style="font-size:10px;color:#94a3b8;margin-bottom:2px">總損益（${leverage}x）</div>
-          <div style="font-size:22px;font-weight:700;color:${pnlColor}">${totalPnl>=0?'+':''}${totalPnl.toFixed(0)}%</div>
-          <div style="font-size:10px;color:#64748b">平均 ${avgPnl>=0?'+':''}${avgPnl}%/筆</div>
+          <div style="font-size:10px;color:#94a3b8;margin-bottom:2px">每筆期望值（${leverage}x）</div>
+          <div style="font-size:22px;font-weight:700;color:${expectPct>=0?'#059669':'#dc2626'}">${expectPct>=0?'+':''}${expectPct.toFixed(1)}%</div>
+          <div style="font-size:10px;color:#64748b">獲利因子 ${pfVal.toFixed(2)}　最大連虧 ${_maxStreak}</div>
         </div>
       </div>
       <div style="font-size:11px;color:#475569">
-        進場 ${total} 次　止盈+${TP_PCT}%　強平-${LIQ_PCT}%　持倉${HOLD_BARS}根K線上限
+        進場 ${total} 次　止盈+${TP_PCT}%　強平-${LIQ_PCT}%　持倉${HOLD_BARS}根K線上限　總損益 ${totalPnl>=0?'+':''}${totalPnl.toFixed(0)}%
       </div>
+      ${total<30?`<div style="margin-top:6px;font-size:10px;color:#d97706;line-height:1.5">⚠ 樣本只有 ${total} 筆，統計誤差很大，別把這個數字當勝率保證</div>`:''}
+      ${expectPct<0?`<div style="margin-top:6px;font-size:10px;color:#dc2626;line-height:1.5">⚠ 期望值為負：長期照這個規則做是賠錢的</div>`:''}
     </div>
     <div style="font-size:11px;color:#64748b;margin-bottom:4px">最近 20 筆：</div>
     <table style="width:100%;border-collapse:collapse">
