@@ -8133,8 +8133,27 @@ async function runPatternScan(){
       const dominant = upPct >= downPct ? 'up' : 'down';
       if(!t4ok(sym, dominant==='up')){ done++; continue; }   // 逆 4H 趨勢不列
       sigLogAdd(sym, dominant==='up', lastPrice, 'Pattern');
-      const tpPrice = dominant==='up' ? lastPrice*(1+P_TP_PCT/100) : lastPrice*(1-P_TP_PCT/100);
-      scanResults.push({sym, upPct, downPct, timeoutPct, longWins, shortWins, timeouts, samples:matches.length, avgSim, lowSimWarn, lastPrice, tpPrice, dominant, fmt});
+      // ── 止盈價改用「歷史相似走勢後續走幅的中位數」 ──
+      const isUp = dominant==='up';
+      const moves = [];
+      for(const m of matches){
+        const fi = m.i + P_WINDOW;
+        if(fi >= candles.length) continue;
+        const base = candles[fi].open || candles[fi].close;
+        let best = 0;
+        for(let k=fi; k<=fi+P_HOLD_BARS && k<candles.length; k++){
+          const up = (candles[k].high-base)/base*100;
+          const dn = (base-candles[k].low)/base*100;
+          if(isUp){ if(dn>=P_TP_PCT) break; if(up>best) best=up; if(up>=P_TP_PCT*3) break; }
+          else    { if(up>=P_TP_PCT) break; if(dn>best) best=dn; if(dn>=P_TP_PCT*3) break; }
+        }
+        if(best>0) moves.push(best);
+      }
+      moves.sort((a,b)=>a-b);
+      const medMove = moves.length ? moves[Math.floor(moves.length/2)] : P_TP_PCT;
+      const tpPct   = Math.max(0.3, Math.min(5, medMove));
+      const tpPrice = isUp ? lastPrice*(1+tpPct/100) : lastPrice*(1-tpPct/100);
+      scanResults.push({sym, upPct, downPct, timeoutPct, longWins, shortWins, timeouts, samples:matches.length, avgSim, lowSimWarn, lastPrice, tpPrice, tpPct, dominant, fmt});
     } catch(e){}
     done++;
     await new Promise(r=>setTimeout(r,80));
@@ -8179,7 +8198,7 @@ async function runPatternScan(){
         <td style="padding:7px 10px;color:${r.samples<15?'#d97706':'#64748b'};font-size:12px;font-weight:${r.samples<15?'600':'400'}">${r.samples}</td>
         <td style="padding:7px 10px;color:${r.lowSimWarn?'#d97706':'#94a3b8'};font-size:12px;font-weight:${r.lowSimWarn?'600':'400'}">${r.avgSim.toFixed(1)}%</td>
         <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">$${r.fmt(r.lastPrice)}</td>
-        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:${tpC};font-weight:700">$${r.fmt(r.tpPrice)}</td>
+        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:${tpC};font-weight:700">$${r.fmt(r.tpPrice)}<span style="font-size:10px;color:#94a3b8;margin-left:4px">+${r.tpPct.toFixed(2)}%</span></td>
       </tr>`;
     }).join('');
     document.getElementById('patternResult').innerHTML=`
@@ -8196,7 +8215,7 @@ async function runPatternScan(){
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">樣本數</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">相似度</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">當前價</th>
-          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">止盈價(+1%)</th>
+          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">止盈價（歷史走幅）</th>
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>`;
