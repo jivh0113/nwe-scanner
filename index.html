@@ -1576,6 +1576,15 @@ async function loadData() {
     volume:parseFloat(k[5]) || 0,
   })).filter(c => c.close > 0);
 
+  // 剔除還沒收盤的那根K棒：交易所 API 都把進行中的K棒放在最後，
+  // 留著會讓「當前走勢」每分鐘都在變，同一根K線內重新整理結果就不一樣
+  const _tfMinMap = {'5m':5,'15m':15,'30m':30,'1h':60,'4h':240,'8h':480,'12h':720,'1d':1440,'1w':10080};
+  const _tfMin = _tfMinMap[String(interval).toLowerCase()];
+  if (!usedFallback && _tfMin && allCandles.length > 2) {
+    const _lastBar = allCandles[allCandles.length-1];
+    if (_lastBar.time + _tfMin*60000 > Date.now()) allCandles.pop();
+  }
+
   const src = usedFallback ? '⚠ 示範數據' : '✓ 即時數據';
   document.getElementById('dataStatus').textContent = `${src} · ${label} · ${allCandles.length} 根${interval}`;
   updateCurrentPrice();
@@ -1952,33 +1961,37 @@ function calcTFTrend(candles) {
 // 通用止盈率計算（統一標準：2根K線內）
 // ══════════════════════════════════════
 function calcUnifiedTPRate(candles, matchList, isLong) {
-  // 用相似走勢結束後的實際漲跌方向計算勝率（B方案）
+  // 用相似走勢結束後的真實走勢算勝率：先碰到哪一邊就是那個結果，
+  // 同一根K棒內兩邊都碰到時先判強平（保守），強平用真正的 -2%（LIQ_PCT）
   if (!matchList || matchList.length === 0) return {
-    tpRate:0, liqRate:0, timeoutRate:0, total:0,
-    longWins:0, shortWins:0, longPct:0, shortPct:0, dirConflict:false
+    tpRate:0, liqRate:0, oppTpRate:0, timeoutRate:0, total:0,
+    longWins:0, shortWins:0, longLiqs:0, shortLiqs:0, timeouts:0,
+    longPct:0, shortPct:0, dirConflict:false
   };
 
-  let longWins=0, shortWins=0, timeouts=0;
+  let longWins=0, shortWins=0, longLiqs=0, shortLiqs=0, timeouts=0;
   const total = matchList.length;
 
   matchList.forEach(m => {
     const fi = m.i + windowSize; // 相似走勢結束後的進場點
     if (fi >= candles.length) { timeouts++; return; }
     const base = candles[fi].open || candles[fi].close;
-    let hitLong = false, hitShort = false;
+    let longRes = null, shortRes = null; // 'tp' | 'liq' | null(超時)
 
     for (let k=fi; k<Math.min(fi+HOLD_BARS+1, candles.length); k++) {
       const c = candles[k];
-      const upMove  = (c.high-base)/base*100;
-      const dnMove  = (base-c.low)/base*100;
-      if (!hitLong  && upMove >= TP_PCT)  hitLong = true;
-      if (!hitShort && dnMove >= TP_PCT)  hitShort = true;
-      if (hitLong || hitShort) break;
+      const upMove = (c.high-base)/base*100;
+      const dnMove = (base-c.low)/base*100;
+      if (!longRes)  { if (dnMove >= LIQ_PCT) longRes='liq';  else if (upMove >= TP_PCT) longRes='tp'; }
+      if (!shortRes) { if (upMove >= LIQ_PCT) shortRes='liq'; else if (dnMove >= TP_PCT) shortRes='tp'; }
+      if (longRes && shortRes) break;
     }
 
-    if (hitLong && !hitShort)       longWins++;
-    else if (hitShort && !hitLong)  shortWins++;
-    else                            timeouts++;
+    if (longRes==='tp')       longWins++;
+    else if (longRes==='liq') longLiqs++;
+    if (shortRes==='tp')       shortWins++;
+    else if (shortRes==='liq') shortLiqs++;
+    if (!longRes && !shortRes) timeouts++;
   });
 
   const longPct  = Math.round(longWins/total*100);
@@ -1987,15 +2000,15 @@ function calcUnifiedTPRate(candles, matchList, isLong) {
   // 方向矛盾：工具說做多但歷史偏空，或工具說做空但歷史偏多
   const dirConflict = isLong ? (shortPct > longPct) : (longPct > shortPct);
 
-  // 相容舊版：tpRate 用當前方向的勝率
-  const tpRate  = isLong ? longPct : shortPct;
-  const liqRate = isLong ? shortPct : longPct;
+  const tpRate    = isLong ? longPct  : shortPct;                                  // 當前方向止盈率
+  const liqRate   = Math.round((isLong ? longLiqs : shortLiqs)/total*100);         // 當前方向真實強平率（-2%）
+  const oppTpRate = isLong ? shortPct : longPct;                                  // 反向止盈率（舊版被當成強平率顯示）
 
   return {
-    tpRate, liqRate,
+    tpRate, liqRate, oppTpRate,
     timeoutRate: Math.round(timeouts/total*100),
     total,
-    longWins, shortWins, timeouts,
+    longWins, shortWins, longLiqs, shortLiqs, timeouts,
     longPct, shortPct, dirConflict,
   };
 }
@@ -2139,9 +2152,10 @@ function findMatches() {
     return (da&&db)?num/Math.sqrt(da*db):0;
   }
 
-  const searchEnd   = allCandles.length - windowSize - 1;
+  const FUT_BARS    = 10;                 // 每筆樣本要看滿的後續K棒數
+  const searchEnd   = allCandles.length - windowSize - FUT_BARS - 1; // 留滿整個後續窗口，最新樣本才不會只算到1~2根
   const searchStart = Math.max(0, searchEnd - 1500);
-  const minGap      = Math.max(3, Math.floor(windowSize / 2));
+  const minGap      = Math.max(3, windowSize); // 只收互不重疊的樣本，重疊片段不能算成兩筆
   const results     = [];
   const rTotal      = recentPct.reduce((a,b)=>a+b,0);
 
@@ -2170,9 +2184,10 @@ function findMatches() {
     if (combinedSim < 0.35) continue;
 
     const futureIdx = i + windowSize;
-    const futureEnd = Math.min(futureIdx + 10, allCandles.length);
-    const futureReturn = futureIdx < allCandles.length
-      ? ((allCandles[futureEnd-1].close - allCandles[futureIdx].close) / allCandles[futureIdx].close * 100)
+    const futureEnd = futureIdx + FUT_BARS;
+    // 後續走幅從進場那根的開盤起算，跟回測的進場價一致，不再吃到進場那根自己的收盤
+    const futureReturn = futureEnd <= allCandles.length
+      ? ((allCandles[futureEnd-1].close - allCandles[futureIdx].open) / allCandles[futureIdx].open * 100)
       : null;
 
     results.push({ i, similarity: combinedSim, shapeSim, pctSim: sim, bgSim: 0, seg, segNorm, futureReturn, segBg: null });
@@ -3996,7 +4011,7 @@ function renderContractSection(ind, direction, bullScore, bearScore, upCount, do
   // canEnter 直接用 unified（calcStrategyTPRate），跟顯示一致
   const canEnter = unified.total >= 5
     && unified.tpRate >= 50
-    && unified.liqRate < 20
+    && unified.oppTpRate < 20   // 沿用舊門檻語意（反向止盈率），真強平率另外顯示
     && cond2_RQK && cond3_MACD && !hasConflict;
 
   const dirColor = isLong?'#059669':'#dc2626';
@@ -4169,7 +4184,7 @@ function renderContractSection(ind, direction, bullScore, bearScore, upCount, do
                   const tc = unified.tpRate>=65?'#059669':unified.tpRate>=50?'#d97706':'#dc2626';
                   return `<div style="text-align:right">
                     <div style="font-size:15px;font-weight:700;color:${tc}">2根K線止盈率 ${unified.tpRate}%</div>
-                    <div style="font-size:10px;color:#64748b">歷史${unified.total}筆　強平${unified.liqRate}%　超時${unified.timeoutRate}%</div>
+                    <div style="font-size:10px;color:#64748b">歷史${unified.total}筆　強平${unified.liqRate}%（-2%）　超時${unified.timeoutRate}%</div>
                   </div>`;
                 }
                 return `<span style="font-size:11px;color:#94a3b8">樣本${unified.total||0}筆（需≥5筆）</span>`;
@@ -4937,11 +4952,19 @@ async function runBacktest() {
   const leverage = 50;
   const liqPct   = 100 / leverage; // 2%
   const tpPct    = 1.0;            // 固定 1%
-  const isLong   = matches.length > 0 &&
-    matches.filter(m => m.futureReturn > 0).length >= matches.filter(m => m.futureReturn < 0).length;
+  // 方向與驗證分開：用較早的一半樣本決定方向，再用較晚的一半樣本算勝率，
+  // 不讓同一批樣本自己驗自己
+  const _chrono  = matches.slice().sort((a,b) => a.i - b.i);
+  const _canSplit = _chrono.length >= 6;
+  const _split   = _canSplit ? Math.floor(_chrono.length/2) : _chrono.length;
+  const _selSet  = _chrono.slice(0, _split);
+  const _testSet = _canSplit ? _chrono.slice(_split) : _chrono;
+  const _upCnt   = _selSet.filter(m => (m.futureReturn||0) > 0).length;
+  const _dnCnt   = _selSet.filter(m => (m.futureReturn||0) < 0).length;
+  const isLong   = _upCnt >= _dnCnt;
 
-  // 用疊圖的每筆相似走勢做回測
-  const trades = matches.map((m, idx) => {
+  // 用較晚的那半相似走勢（樣本外）做回測
+  const trades = _testSet.map((m, idx) => {
     const fi    = m.i + windowSize;
     if (fi >= allCandles.length) return null;
     const base  = allCandles[fi].open || allCandles[fi].close;
@@ -4951,7 +4974,7 @@ async function runBacktest() {
     let exitBar  = HOLD_BARS;
     let exitPrice = allCandles[Math.min(fi+HOLD_BARS, allCandles.length-1)].close;
 
-    for (let k=fi+1; k<=fi+HOLD_BARS && k<allCandles.length; k++) {
+    for (let k=fi; k<=fi+HOLD_BARS && k<allCandles.length; k++) {
       const c = allCandles[k];
       const fav = isLong ? (c.high-base)/base*100 : (base-c.low)/base*100;
       const adv = isLong ? (base-c.low)/base*100  : (c.high-base)/base*100;
@@ -5020,7 +5043,8 @@ async function runBacktest() {
       </div>
       <div style="font-size:11px;color:#475569;margin-bottom:6px">
         方向：<b style="color:${isLong?'#059669':'#dc2626'}">${isLong?'做多':'做空'}</b>　
-        止盈+${tpPct}%　強平${liqPct}%　共 ${total} 筆疊圖走勢
+        止盈+${tpPct}%　強平${liqPct}%　共 ${total} 筆疊圖走勢<br>
+        <span style="color:#94a3b8">方向由較早的 ${_selSet.length} 筆決定，勝率用較晚的 ${_testSet.length} 筆驗證</span>
       </div>
     </div>
     <div style="font-size:11px;color:#64748b;margin-bottom:4px">疊圖走勢回測明細：</div>
