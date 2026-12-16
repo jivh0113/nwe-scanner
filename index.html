@@ -4011,7 +4011,7 @@ function renderContractSection(ind, direction, bullScore, bearScore, upCount, do
   // canEnter 直接用 unified（calcStrategyTPRate），跟顯示一致
   const canEnter = unified.total >= 5
     && unified.tpRate >= 50
-    && unified.oppTpRate < 20   // 沿用舊門檻語意（反向止盈率），真強平率另外顯示
+    && unified.liqRate < 20     // 用真實強平率（-2%）把關
     && cond2_RQK && cond3_MACD && !hasConflict;
 
   const dirColor = isLong?'#059669':'#dc2626';
