@@ -1261,12 +1261,53 @@ async function setMarket(market) {
   loadData();
 }
 
+// ── K 線資料來源 ──
+// 預設向 BingX 永續合約拿 K 線（跟 Jimmy 實際交易的市場一致），BingX 沒有或失敗才退回幣安。
+// 呼叫端維持原本的幣安網址格式，由 fetchKL 轉譯，回傳一律是幣安格式的陣列。
+const KL_SRC = 'bingx';
+let KL_LAST = '';          // 這次實際用的資料源，顯示在狀態列
+const KL_MS = {'1m':60000,'3m':180000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'2h':7200000,'4h':14400000,'6h':21600000,'8h':28800000,'12h':43200000,'1d':86400000,'1w':604800000};
+function klToBingX(u){
+  try{
+    const p = new URL(u).searchParams;
+    const sym = p.get('symbol'), iv = p.get('interval');
+    if(!sym || !iv || !KL_MS[iv]) return null;
+    if(!/USDT$/.test(sym)) return null;
+    let out = `https://open-api.bingx.com/openApi/swap/v3/quote/klines?symbol=${sym.replace(/USDT$/,'-USDT')}&interval=${iv}&limit=${p.get('limit')||1000}`;
+    if(p.get('endTime')) out += `&endTime=${p.get('endTime')}`;
+    return out;
+  }catch(e){ return null; }
+}
+async function fetchKL(url, opts){
+  if(KL_SRC === 'bingx'){
+    const bx = klToBingX(url);
+    if(bx){
+      try{
+        const r = await fetch(bx, opts);
+        if(r.ok){
+          const d = await r.json();
+          if(d && Array.isArray(d.data) && d.data.length){
+            const iv  = new URL(url).searchParams.get('interval');
+            const step = KL_MS[iv] || 3600000;
+            const arr = d.data.map(k=>[+k.time, k.open, k.high, k.low, k.close, k.volume, +k.time + step]);
+            arr.sort((a,b)=>a[0]-b[0]);
+            KL_LAST = 'BingX';
+            return { ok:true, json:async()=>arr };
+          }
+        }
+      }catch(e){}
+    }
+  }
+  KL_LAST = KL_LAST || '幣安';
+  return fetch(url, opts);
+}
+
 async function fetchCryptoCandles(symbol, interval) {
   // Binance interval mapping
   const binanceInterval = interval; // 4h, 8h, 12h, 1d, 1w all valid on Binance
   // Fetch up to 5000 candles (5 requests of 1000 each, in parallel batches)
   async function fetchBatch(url) {
-    const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
+    const res = await fetchKL(url, { signal: AbortSignal.timeout(12000) });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
     if (!Array.isArray(d) || d.length < 2) throw new Error('Bad data');
@@ -1352,6 +1393,7 @@ async function fetchCryptoCandles(symbol, interval) {
       if (Array.isArray(data) && data.length > 10) {
         const candles = data.map(d => [d[0], d[1], d[2], d[3], d[4], 0]);
         console.log('CoinGecko OK', candles.length);
+        KL_LAST = 'CoinGecko';
         return candles;
       }
     }
@@ -1534,6 +1576,7 @@ async function loadData() {
   document.getElementById('dataStatus').textContent = '連線中...';
 
   const symbol = document.getElementById('symbolSelect').value;
+  KL_LAST = '';
   let raw = null;
   let label = symbol;
   let interval = '4H';
@@ -1586,7 +1629,8 @@ async function loadData() {
   }
 
   const src = usedFallback ? '⚠ 示範數據' : '✓ 即時數據';
-  document.getElementById('dataStatus').textContent = `${src} · ${label} · ${allCandles.length} 根${interval}`;
+  const srcTag = usedFallback ? '' : (KL_LAST ? `（${KL_LAST}）` : '');
+  document.getElementById('dataStatus').textContent = `${src}${srcTag} · ${label} · ${allCandles.length} 根${interval}`;
   updateCurrentPrice();
 
   // ── 平行同時載入 BTC 和 HTF 數據（大幅提速）──
@@ -3307,7 +3351,7 @@ async function loadTrend4h(syms){
   for(let i=0;i<todo.length;i+=B){
     const batch = todo.slice(i,i+B);
     const raws = await Promise.all(batch.map(sym =>
-      fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=4h&limit=260`)
+      fetchKL(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=4h&limit=260`)
         .then(r=>r.ok?r.json():null).catch(()=>null)));
     raws.forEach((raw,j)=>{
       const sym = batch[j];
@@ -3347,7 +3391,7 @@ async function sigLogEvaluate(){
   for(const sym of syms){
     let raw=null;
     try{
-      const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=1000`);
+      const r = await fetchKL(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=1000`);
       if(r.ok) raw = await r.json();
     }catch(e){}
     if(!raw) continue;
@@ -5261,7 +5305,7 @@ async function runScan() {
     for (let i=0; i<trendSyms.length; i+=BATCH_T) {
       const batch = trendSyms.slice(i, i+BATCH_T);
       const fetches = batch.map(sym =>
-        fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=${TREND_LIMIT}`)
+        fetchKL(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=${TREND_LIMIT}`)
           .then(r=>r.ok?r.json():null).catch(()=>null)
       );
       const raws = await Promise.all(fetches);
@@ -5368,7 +5412,7 @@ async function runScan() {
     for (let i=0; i<trendSyms.length; i+=BATCH_T) {
       const batch = trendSyms.slice(i,i+BATCH_T);
       const fetches = batch.map(sym=>
-        fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=12`)
+        fetchKL(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=12`)
           .then(r=>r.ok?r.json():null).catch(()=>null)
       );
       const raws = await Promise.all(fetches);
@@ -5563,7 +5607,7 @@ async function runScan() {
     const batch=cryptoSyms.slice(i,i+BATCH);
     // 平行請求這批幣種
     const fetches=batch.map(sym=>
-      fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${interval}&limit=${LIMIT}`)
+      fetchKL(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${interval}&limit=${LIMIT}`)
         .then(r=>r.ok?r.json():null)
         .catch(()=>null)
     );
@@ -5651,7 +5695,7 @@ async function runBtcBacktest() {
   btn.disabled = true; btn.textContent = '⏳ 回測中...';
   result.innerHTML = '<div style="color:#94a3b8;font-size:12px;padding:8px">抓取BTC數據中...</div>';
 
-  const raw = await fetch('https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=1000')
+  const raw = await fetchKL('https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=1000')
     .then(r=>r.ok?r.json():null).catch(()=>null);
   if(!raw||raw.length<100){result.innerHTML='<div style="color:#dc2626;padding:8px">數據抓取失敗</div>';btn.disabled=false;btn.textContent='🧪 BTC回測';return;}
 
@@ -5819,7 +5863,7 @@ async function runCombinedScan() {
   for (let i=0; i<syms.length; i+=BATCH) {
     const batch = syms.slice(i, i+BATCH);
     const fetches = batch.map(sym =>
-      fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=15m&limit=502`)
+      fetchKL(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=15m&limit=502`)
         .then(r=>r.ok?r.json():null).catch(()=>null)
     );
     const raws = await Promise.all(fetches);
@@ -6436,7 +6480,7 @@ async function runTrendScan() {
   for (let i=0; i<syms.length; i+=BATCH) {
     const batch = syms.slice(i, i+BATCH);
     const fetches = batch.map(sym =>
-      fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=30m&limit=500`)
+      fetchKL(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=30m&limit=500`)
         .then(r=>r.ok?r.json():null).catch(()=>null)
     );
     const raws = await Promise.all(fetches);
@@ -6848,10 +6892,10 @@ async function runLuxScan() {
       const batch = syms.slice(i, i+BATCH);
       // 5m: 同時拉 5m K棒 + 4H K棒（用於 MSS 判斷）
       const fetches = batch.map(sym => {
-        const f5m = fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=502`)
+        const f5m = fetchKL(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=502`)
           .then(r=>r.ok?r.json():null).catch(()=>null);
         const f4h = tf !== '4h'
-          ? fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=4h&limit=55`)
+          ? fetchKL(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=4h&limit=55`)
               .then(r=>r.ok?r.json():null).catch(()=>null)
           : Promise.resolve(null);
         return Promise.all([f5m, f4h]);
@@ -7785,7 +7829,7 @@ async function calcWinRates(tf) {
     const maxBars = MAX_BARS[tf] || 48;
     const limit = 500;
     try {
-      const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${limit}`);
+      const r = await fetchKL(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${limit}`);
       if (!r.ok) return null;
       const raw = await r.json();
       if (!raw || raw.length < 100) return null;
@@ -8075,12 +8119,12 @@ async function runPatternScan(){
   let btcTrend = 0; // 1=偏多 -1=偏空 0=未知
   let btcLongPct = 0, btcShortPct = 0, btcSamples = 0;
   try {
-    const btcR1 = await fetch(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${pInterval}&limit=1000`);
+    const btcR1 = await fetchKL(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${pInterval}&limit=1000`);
     if(btcR1.ok){
       const btcRaw1 = await btcR1.json();
       if(btcRaw1.length >= P_WINDOW + P_HOLD_BARS + 10){
         const ts1b = btcRaw1[0][0];
-        const btcR2 = await fetch(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${pInterval}&limit=1000&endTime=${ts1b-1}`);
+        const btcR2 = await fetchKL(`https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${pInterval}&limit=1000&endTime=${ts1b-1}`);
         const btcRaw2 = btcR2.ok ? await btcR2.json() : [];
         const seenB=new Set();
         const btcRawAll=[...btcRaw2,...btcRaw1].filter(k=>{if(seenB.has(k[0]))return false;seenB.add(k[0]);return true;}).sort((a,b)=>a[0]-b[0]).filter(k=>k[6]<Date.now());
@@ -8130,12 +8174,12 @@ async function runPatternScan(){
     document.getElementById('patternProgress').textContent = `${sym} ${done+1}/${syms.length} · 已完成 ${scanResults.length} 筆`;
     try{
       const toCandles = raw=>raw.map(k=>({time:k[0],open:parseFloat(k[1]),high:parseFloat(k[2]),low:parseFloat(k[3]),close:parseFloat(k[4]),volume:parseFloat(k[5])}));
-      const r1 = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${pInterval}&limit=1000`);
+      const r1 = await fetchKL(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${pInterval}&limit=1000`);
       if(!r1.ok){done++;continue;}
       const raw1 = await r1.json();
       if(!raw1.length){done++;continue;}
       const ts1 = raw1[0][0];
-      const r2 = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${pInterval}&limit=1000&endTime=${ts1-1}`);
+      const r2 = await fetchKL(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${pInterval}&limit=1000&endTime=${ts1-1}`);
       const raw2 = r2.ok ? await r2.json() : [];
       const seen=new Set();
       const rawAll=[...raw2,...raw1].filter(k=>{if(seen.has(k[0]))return false;seen.add(k[0]);return true;}).sort((a,b)=>a[0]-b[0]);
