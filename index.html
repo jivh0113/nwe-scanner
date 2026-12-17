@@ -8057,7 +8057,27 @@ const PATTERN_SYMS_SEL = ['BNBUSDT','VETUSDT','ETCUSDT','LTCUSDT','PENGUUSDT','M
 const P_WINDOW = 20, P_MATCH = 20;
 // 方向判斷常數（與主工具一致）；30m 用 HOLD_BARS=6（3小時），1h 用 4
 // 出場設定（2026-12-16 實測：TP3%/停損1%/持12根，扣手續費後才有正期望值）
-const P_TP_PCT = 3.0, P_SL_PCT = 1.0, P_FEE_PCT = 0.10;
+const P_TP_ATR = 3.0, P_SL_ATR = 2.0, P_FEE_PCT = 0.10;   // 止盈 3×ATR、停損 2×ATR（停損要放在雜訊外）
+const P_TP_MIN = 1.5, P_TP_MAX = 8.0, P_SL_MIN = 1.0, P_SL_MAX = 4.0;
+// 以最近 14 根算 ATR（%）
+function atrPctOf(cs){
+  if(!cs || cs.length < 16) return 1.0;
+  let sum=0, n=0;
+  for(let k=cs.length-14;k<cs.length;k++){
+    sum += Math.max(cs[k].high-cs[k].low, Math.abs(cs[k].high-cs[k-1].close), Math.abs(cs[k].low-cs[k-1].close));
+    n++;
+  }
+  const px = cs[cs.length-1].close || 1;
+  return n ? (sum/n)/px*100 : 1.0;
+}
+function patternTpSl(cs){
+  const a = atrPctOf(cs);
+  return {
+    atr: a,
+    tp: Math.max(P_TP_MIN, Math.min(P_TP_MAX, P_TP_ATR*a)),
+    sl: Math.max(P_SL_MIN, Math.min(P_SL_MAX, P_SL_ATR*a)),
+  };
+}
 const P_HOLD_1H = 12, P_HOLD_30M = 24;
 
 function setPatternMode(m){
@@ -8159,8 +8179,9 @@ async function runPatternScan(){
         for(const res of btcMatches){if(btcDeduped.some(s=>Math.abs(s.i-res.i)<btcMinGap))continue;btcDeduped.push(res);if(btcDeduped.length>=P_MATCH*2)break;}
         const btcTop=btcDeduped.slice(0,P_MATCH);
         if(btcTop.length >= 10){
-          const stL = calcPatternStats(btcCandles, btcTop, P_TP_PCT, P_SL_PCT, P_HOLD_BARS, true,  P_FEE_PCT);
-          const stS = calcPatternStats(btcCandles, btcTop, P_TP_PCT, P_SL_PCT, P_HOLD_BARS, false, P_FEE_PCT);
+          const bxc = patternTpSl(btcCandles);
+          const stL = calcPatternStats(btcCandles, btcTop, bxc.tp, bxc.sl, P_HOLD_BARS, true,  P_FEE_PCT);
+          const stS = calcPatternStats(btcCandles, btcTop, bxc.tp, bxc.sl, P_HOLD_BARS, false, P_FEE_PCT);
           btcSamples = stL.all.n;
           btcLongPct = stL.all.win; btcShortPct = stS.all.win;
           if(btcSamples >= 10 && Math.abs(stL.oos.ev - stS.oos.ev) >= 0.02) btcTrend = stL.oos.ev > stS.oos.ev ? 1 : -1;
@@ -8223,7 +8244,8 @@ async function runPatternScan(){
       const t4 = window._t4[sym];
       if(!t4){ noT4++; done++; continue; }         // 沒有 4H 資料就不出單
       const isUp = t4.dir === 'long';
-      const stat = calcPatternStats(candles, matches, P_TP_PCT, P_SL_PCT, P_HOLD_BARS, isUp, P_FEE_PCT);
+      const tpsl = patternTpSl(candles);
+      const stat = calcPatternStats(candles, matches, tpsl.tp, tpsl.sl, P_HOLD_BARS, isUp, P_FEE_PCT);
       if(stat.all.n < 10){done++;continue;}        // 全部樣本至少 10 筆
       const avgSim     = matches.reduce((a,m)=>a+m.similarity,0)/matches.length*100;
       if(avgSim < 75){done++;continue;}            // 平均相似度 < 75% 不列
@@ -8232,10 +8254,10 @@ async function runPatternScan(){
       if(stat.oos.n < 5 || stat.oos.ev <= 0){done++;continue;}
       const lastPrice  = candles[candles.length-1].close;
       const fmt = n=>n>=1000?n.toLocaleString(undefined,{maximumFractionDigits:2}):n>=1?n.toFixed(4):n.toFixed(6);
-      const tpPrice = isUp ? lastPrice*(1+P_TP_PCT/100) : lastPrice*(1-P_TP_PCT/100);
-      const slPrice = isUp ? lastPrice*(1-P_SL_PCT/100) : lastPrice*(1+P_SL_PCT/100);
+      const tpPrice = isUp ? lastPrice*(1+tpsl.tp/100) : lastPrice*(1-tpsl.tp/100);
+      const slPrice = isUp ? lastPrice*(1-tpsl.sl/100) : lastPrice*(1+tpsl.sl/100);
       sigLogAdd(sym, isUp, lastPrice, 'Pattern');
-      scanResults.push({sym, isUp, all:stat.all, oos:stat.oos, samples:matches.length, avgSim, lowSimWarn, lastPrice, tpPrice, slPrice, fmt});
+      scanResults.push({sym, isUp, all:stat.all, oos:stat.oos, samples:matches.length, avgSim, lowSimWarn, lastPrice, tpPrice, slPrice, tpPct:tpsl.tp, slPct:tpsl.sl, fmt});
     } catch(e){}
     done++;
     await new Promise(r=>setTimeout(r,80));
@@ -8277,14 +8299,14 @@ async function runPatternScan(){
         <td style="padding:7px 10px;color:${r.oos.n<8?'#d97706':'#64748b'};font-size:12px">${r.oos.n}/${r.samples}</td>
         <td style="padding:7px 10px;color:${r.lowSimWarn?'#d97706':'#94a3b8'};font-size:12px;font-weight:${r.lowSimWarn?'600':'400'}">${r.avgSim.toFixed(1)}%</td>
         <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">$${r.fmt(r.lastPrice)}</td>
-        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:#059669;font-weight:700">$${r.fmt(r.tpPrice)}<span style="font-size:10px;color:#94a3b8;margin-left:4px">+3%</span></td>
-        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:#dc2626;font-weight:700">$${r.fmt(r.slPrice)}<span style="font-size:10px;color:#94a3b8;margin-left:4px">-1%</span></td>
+        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:#059669;font-weight:700">$${r.fmt(r.tpPrice)}<span style="font-size:10px;color:#94a3b8;margin-left:4px">+${r.tpPct.toFixed(2)}%</span></td>
+        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:#dc2626;font-weight:700">$${r.fmt(r.slPrice)}<span style="font-size:10px;color:#94a3b8;margin-left:4px">-${r.slPct.toFixed(2)}%</span></td>
       </tr>`;
     }).join('');
     document.getElementById('patternResult').innerHTML=`
       <div style="font-size:11px;margin-bottom:8px;padding:6px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <span style="color:${btcLabelC};font-weight:600">${btcLabel}</span>
-        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · TP+3%/停損-1%/持倉${P_HOLD_BARS}根 · 已扣0.1%手續費 · 只列樣本外期望值>0 · 依期望值排序</span>
+        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根 · 已扣0.1%手續費 · 只列樣本外期望值>0 · 依期望值排序</span>
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0">
@@ -8296,8 +8318,8 @@ async function runPatternScan(){
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">樣本(驗證/全部)</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">相似度</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">當前價</th>
-          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#059669">止盈 +3%</th>
-          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#dc2626">停損 -1%</th>
+          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#059669">止盈 3×ATR</th>
+          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#dc2626">停損 2×ATR</th>
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>`;
