@@ -8110,7 +8110,8 @@ function calcPatternStats(candles, matches, tp, sl, hold, isUp, fee){
     const rs = list.map(evalOne).filter(r=>r!==null);
     if(!rs.length) return {n:0, win:0, ev:0};
     const nets = rs.map(r=>r-fee);
-    return {n:rs.length, win:rs.filter(r=>r>0).length/rs.length*100, ev:nets.reduce((a,b)=>a+b,0)/nets.length};
+    // 勝率一律以「扣手續費後的淨值 > 0」計算，和期望值同一基準（2026-12-17 修正：原本用毛獲利，會比實際高約 8 個百分點）
+    return {n:rs.length, win:nets.filter(v=>v>0).length/nets.length*100, ev:nets.reduce((a,b)=>a+b,0)/nets.length};
   };
   const half = Math.floor(order.length/2);
   return { all: pack(order), oos: pack(order.slice(half)) };
@@ -8311,7 +8312,7 @@ async function runPatternScan(){
     document.getElementById('patternResult').innerHTML=`
       <div style="font-size:11px;margin-bottom:8px;padding:6px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <span style="color:${btcLabelC};font-weight:600">${btcLabel}</span>
-        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根 · 已扣0.1%手續費 · 只列樣本外期望值>0 · 不排序（順序不代表優先度）</span>
+        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根 · 已扣0.1%手續費 · 只列樣本外期望值>0 · 不排序（順序不代表優先度）· 勝率=扣0.1%手續費後淨勝率 · 相似度為DTW分數（隨機約78%，非相似機率）</span>
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0">
