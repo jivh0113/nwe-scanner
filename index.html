@@ -8056,7 +8056,8 @@ const PATTERN_SYMS_ALL = [
 const PATTERN_SYMS_SEL = ['BNBUSDT','VETUSDT','ETCUSDT','LTCUSDT','PENGUUSDT','MKRUSDT','WLDUSDT','PYTHUSDT','VIRTUALUSDT','NEARUSDT','JTOUSDT'];
 const P_WINDOW = 20, P_MATCH = 20;
 // 相似度門檻：正規化價格走勢的相關係數（2026-12-17 改，原本的 DTW 分數隨機就有 78%，擋不住「差不多像」）
-const P_MIN_SIM = 0.80;
+const P_MIN_SIM = 0.80;          // 單一樣本的最低相似度
+const P_MIN_AVG_SIM = 0.88;      // 整列（top20 平均）的門檻：4 個月重播 ≥88% 每筆 +0.39%、<88% 只有 +0.19%
 // 方向判斷常數（與主工具一致）；30m 用 HOLD_BARS=6（3小時），1h 用 4
 // 出場設定（2026-12-16 實測：TP3%/停損1%/持12根，扣手續費後才有正期望值）
 const P_TP_ATR = 3.0, P_SL_ATR = 2.0, P_FEE_PCT = 0.10;   // 止盈 3×ATR、停損 2×ATR（停損要放在雜訊外）
@@ -8252,8 +8253,8 @@ async function runPatternScan(){
       const stat = calcPatternStats(candles, matches, tpsl.tp, tpsl.sl, P_HOLD_BARS, isUp, P_FEE_PCT);
       if(stat.all.n < 5){done++;continue;}         // 嚴格相似度下樣本較少，至少 5 筆
       const avgSim     = matches.reduce((a,m)=>a+m.similarity,0)/matches.length*100;
-      if(avgSim < P_MIN_SIM*100){done++;continue;}  // 平均相似度 < 80% 不列
-      const lowSimWarn = avgSim < 85;
+      if(avgSim < P_MIN_AVG_SIM*100){done++;continue;} // 平均相似度 < 88% 不列
+      const lowSimWarn = avgSim < 90;
       // 樣本外驗證：較近的一半樣本也要是正期望值才列
       if(stat.oos.n < 2 || stat.oos.ev <= 0){done++;continue;}
       const lastPrice  = candles[candles.length-1].close;
@@ -8310,7 +8311,7 @@ async function runPatternScan(){
     document.getElementById('patternResult').innerHTML=`
       <div style="font-size:11px;margin-bottom:8px;padding:6px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <span style="color:${btcLabelC};font-weight:600">${btcLabel}</span>
-        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根 · 已扣0.1%手續費 · 只列樣本外期望值>0 · 不排序（順序不代表優先度）· 勝率=扣0.1%手續費後淨勝率 · 相似度=價格走勢相關係數≥80%才列入</span>
+        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根 · 已扣0.1%手續費 · 只列樣本外期望值>0 · 不排序（順序不代表優先度）· 勝率=扣0.1%手續費後淨勝率 · 相似度=價格走勢相關係數（樣本≥80%、整列平均≥88%才列入）</span>
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0">
