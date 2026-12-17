@@ -4692,7 +4692,7 @@ async function runStrategyBacktest(silent=false) {
   const ind      = calcIndicators(allCandles, windowSize);
   const isLongDir = ind.rqkBullish; // 僅用於文案
   const useFilter = window._btFilter !== false;   // 預設：順勢才做
-  const leverage  = window._btLev || 20;
+  const leverage  = window._btLev || 10;
   // 4H EMA200 趨勢線（濾網用）
   const _e200 = (()=>{ const cs=allCandles.map(c=>c.close); let k=2/201, v=cs[0], out=[];
     for (const x of cs){ v=x*k+v*(1-k); out.push(v); } return out; })();
@@ -6362,7 +6362,7 @@ async function runCombinedScan() {
           <div style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid #334155">
             <span style="background:${r.isLong?'#059669':'#dc2626'};color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:4px">${r.isLong?'做多':'做空'}</span>
             <span style="color:#f1f5f9;font-size:14px;font-weight:700">${r.sym.replace('USDT','/USDT')}</span>
-            <span style="color:#94a3b8;font-size:12px">20x</span>
+            <span style="color:#94a3b8;font-size:12px">10x</span>
             <span style="margin-left:auto;color:#94a3b8;font-size:10px">${r.sigKTime?(()=>{const d=new Date(r.sigKTime);return (d.getMonth()+1)+'/'+(d.getDate())+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');})():''}</span>
           </div>
           <div style="padding:10px 14px">
@@ -6793,9 +6793,9 @@ async function runLuxScan() {
           const dist=Math.abs(r.price-r.structBot)/r.price*100;
           if(dist>8) return '5x';
           if(dist>5) return '10x';
-          if(dist>3) return '20x';
-          if(dist>2) return '30x';
-          return '50x';
+          if(dist>3) return '10x';
+          if(dist>2) return '10x';
+          return '10x';
         })()}</td>
         <td style="padding:4px 5px;font-size:11px;font-weight:700;${r.mss4h==='bull'?'color:#059669':r.mss4h==='bear'?'color:#dc2626':'color:#94a3b8'}">${r.mss4h==='bull'?'▲多':r.mss4h==='bear'?'▼空':'—'}</td>
         <td style="padding:4px 5px;font-size:10px;color:#94a3b8;white-space:nowrap">${r.time||'—'}</td>
@@ -8306,8 +8306,8 @@ async function runPatternScan(){
         <td style="padding:7px 10px;color:${r.oos.n<8?'#d97706':'#64748b'};font-size:12px">${r.oos.n}/${r.samples}</td>
         <td style="padding:7px 10px;color:${r.lowSimWarn?'#d97706':'#94a3b8'};font-size:12px;font-weight:${r.lowSimWarn?'600':'400'}">${r.avgSim.toFixed(1)}%</td>
         <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">$${r.fmt(r.lastPrice)}</td>
-        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:#059669;font-weight:700">$${r.fmt(r.tpPrice)}<span style="font-size:10px;color:#94a3b8;margin-left:4px">+${r.tpPct.toFixed(2)}%</span></td>
-        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:#dc2626;font-weight:700">$${r.fmt(r.slPrice)}<span style="font-size:10px;color:#94a3b8;margin-left:4px">-${r.slPct.toFixed(2)}%</span></td>
+        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:#059669;font-weight:700">$${r.fmt(r.tpPrice)}<span style="font-size:10px;color:#94a3b8;margin-left:4px">+${r.tpPct.toFixed(2)}%</span><span style="font-size:10px;color:#059669;margin-left:3px">10x +${(r.tpPct*10).toFixed(0)}%</span></td>
+        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:#dc2626;font-weight:700">$${r.fmt(r.slPrice)}<span style="font-size:10px;color:#94a3b8;margin-left:4px">-${r.slPct.toFixed(2)}%</span><span style="font-size:10px;color:#dc2626;margin-left:3px">10x -${(r.slPct*10).toFixed(0)}%</span></td>
       </tr>`;
 };
 
@@ -8327,7 +8327,7 @@ async function runPatternScan(){
     const noteHtml = `
       <div style="font-size:11px;margin-bottom:8px;padding:6px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <span style="color:${btcLabelC};font-weight:600">${btcLabel}</span>
-        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根 · 已扣0.1%手續費 · 只列樣本外期望值>0 · 依相似度遞減（≥88% 在上）· 勝率=扣0.1%手續費後淨勝率 · 相似度=價格走勢相關係數</span>
+        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根（10x） · 已扣0.1%手續費 · 只列樣本外期望值>0 · 依相似度遞減（≥88% 在上）· 勝率=扣0.1%手續費後淨勝率 · 相似度=價格走勢相關係數</span>
       </div>`;
     let html = noteHtml;
     if(mainRows.length){
