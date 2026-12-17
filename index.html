@@ -8056,8 +8056,8 @@ const PATTERN_SYMS_ALL = [
 const PATTERN_SYMS_SEL = ['BNBUSDT','VETUSDT','ETCUSDT','LTCUSDT','PENGUUSDT','MKRUSDT','WLDUSDT','PYTHUSDT','VIRTUALUSDT','NEARUSDT','JTOUSDT'];
 const P_WINDOW = 20, P_WINDOW2 = 60, P_MATCH = 20;   // P_WINDOW2：多尺度比對的長窗（與 20 根窗各半）
 // 相似度門檻：正規化價格走勢的相關係數（2026-12-17 改，原本的 DTW 分數隨機就有 78%，擋不住「差不多像」）
-const P_MIN_SIM = 0.80;          // （保留）舊的相關係數門檻，現由 DTW 疊圖計分取代
-const P_MIN_AVG_SIM = 0.80;   // 疊圖(DTW)分數的整列門檻：實測前20平均落在 78~85%，故取 80%      // 整列（top20 平均）的門檻：4 個月重播 ≥88% 每筆 +0.39%、<88% 只有 +0.19%
+const P_MIN_SIM = 0.80;          // 單一樣本的最低相似度
+const P_MIN_AVG_SIM = 0.88;      // 整列（top20 平均）的門檻：4 個月重播 ≥88% 每筆 +0.39%、<88% 只有 +0.19%
 // 方向判斷常數（與主工具一致）；30m 用 HOLD_BARS=6（3小時），1h 用 4
 // 出場設定（2026-12-16 實測：TP3%/停損1%/持12根，扣手續費後才有正期望值）
 const P_TP_ATR = 3.0, P_SL_ATR = 2.0, P_FEE_PCT = 0.10;   // 止盈 3×ATR、停損 2×ATR（停損要放在雜訊外）
@@ -8225,22 +8225,15 @@ async function runPatternScan(){
       // 留滿整個持倉窗口，最新樣本才不會只算到一兩根；片段之間不重疊
       const searchEnd=candles.length-P_WINDOW-P_HOLD_BARS-1, searchStart=Math.max(0,searchEnd-1500), minGap=P_WINDOW;
       if(searchEnd-searchStart<200){done++;continue;}
-      // 原始疊圖算法：先用漲跌%相關係數>=0.40 粗篩，再用 DTW 形狀距離計分（見下方迴圈）
+      // 只收「真的像」的樣本：正規化價格走勢的相關係數 >= P_MIN_SIM(0.80)
       // （隨機兩段的相關係數中位數是 -0.08、最高 1% 才有 0.80 以上，所以這個門檻是有意義的）
       const results=[];
       for(let i=searchStart;i<searchEnd;i+=3){
         const seg=candles.slice(i,i+P_WINDOW);
         if(seg.length<P_WINDOW) continue;
-        // ── 原始疊圖算法：DTW 距離（漲跌%形狀 70% ＋ 價格正規化形狀 30%）──
-        const segPct=toPct(seg), sTotal=segPct.reduce((a,b)=>a+b,0);
-        if(Math.abs(rTotal-sTotal)>12) continue;
-        if(pearsonF(recentPct,segPct)<0.40) continue;
-        const simDtw=Math.max(0, 1-dtwPctF(recentPct,segPct)/3.0);
-        if(simDtw<0.50) continue;
-        const shapeSim=Math.max(0, 1-dtwPctF(recentNorm, norm(seg.map(c=>c.close))));
-        const combinedSim=simDtw*0.70+shapeSim*0.30;
-        if(combinedSim<0.55) continue;
-        results.push({i,similarity:combinedSim});
+        const shapeCorr=pearsonF(recentNorm, norm(seg.map(c=>c.close)));
+        if(shapeCorr < P_MIN_SIM) continue;
+        results.push({i,similarity:shapeCorr});
         if(results.length>=200) break;
       }
       results.sort((a,b)=>b.similarity-a.similarity);
@@ -8260,7 +8253,7 @@ async function runPatternScan(){
       const stat = calcPatternStats(candles, matches, tpsl.tp, tpsl.sl, P_HOLD_BARS, isUp, P_FEE_PCT);
       if(stat.all.n < 5){done++;continue;}         // 嚴格相似度下樣本較少，至少 5 筆
       const avgSim     = matches.reduce((a,m)=>a+m.similarity,0)/matches.length*100;
-      const lowSimWarn = avgSim < 80;
+      const lowSimWarn = avgSim < 90;
       // 樣本外驗證：較近的一半樣本也要是正期望值才列
       if(stat.oos.n < 2 || stat.oos.ev <= 0){done++;continue;}
       const lastPrice  = candles[candles.length-1].close;
@@ -8343,7 +8336,7 @@ async function runPatternScan(){
     const noteHtml = `
       <div style="font-size:11px;margin-bottom:8px;padding:6px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <span style="color:${btcLabelC};font-weight:600">${btcLabel}</span>
-        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根（10x） · 已扣0.1%手續費 · 只列樣本外期望值>0 · 依相似度遞減（≥88% 在上）· 勝率=扣0.1%手續費後淨勝率 · 相似度=原始疊圖算法（20 根 DTW 形狀距離，漲跌%占 70%、價格形狀占 30%；<b>不是勝率</b>）</span>
+        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根（10x） · 已扣0.1%手續費 · 只列樣本外期望值>0 · 依相似度遞減（≥88% 在上）· 勝率=扣0.1%手續費後淨勝率 · 相似度=20 根正規化走勢相關（<b>不是勝率</b>；實測與結果相關性 0.006）</span>
       </div>`;
     let html = noteHtml;
     if(mainRows.length){
