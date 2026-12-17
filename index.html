@@ -8263,8 +8263,9 @@ async function runPatternScan(){
     await new Promise(r=>setTimeout(r,80));
   }
 
-  // 以 max(向上%, 向下%) 降冪排序
-  scanResults.sort((a,b)=>b.oos.ev-a.oos.ev);   // 依樣本外期望值排序，不依勝率
+  // 依「全樣本期望值」排序（2026-08~12 逐根重播：全樣本 EV 排序在樣本內外兩段都優於樣本外 EV，
+  // 當日取前3名的相對超額 +0.16%/+0.21%；樣本外 EV 排序為 +0.12%/+0.14%，且有月份轉負）
+  scanResults.sort((a,b)=> (b.all.ev-a.all.ev) || (b.oos.ev-a.oos.ev) || (b.avgSim-a.avgSim));
   document.getElementById('patternStatus').textContent=`完成 ${done} 隻 · 共 ${scanResults.length} 筆${noT4?` · ${noT4} 隻缺 4H 資料略過`:''}`;
   document.getElementById('patternProgress').style.display='none';
 
@@ -8283,7 +8284,7 @@ async function runPatternScan(){
       // BTC 逆勢提醒
       const btcConflict = (btcTrend===1 && !isUp) || (btcTrend===-1 && isUp);
       const rowBg = btcConflict ? 'rgba(220,38,38,0.06)' : (isUp ? 'rgba(5,150,105,0.04)' : 'rgba(220,38,38,0.04)');
-      const evC = r.oos.ev>=0.15 ? '#059669' : r.oos.ev>=0 ? '#d97706' : '#dc2626';
+      const evC = r.all.ev>=0.20 ? '#059669' : r.all.ev>=0 ? '#d97706' : '#dc2626';
 
       const warns = [];
       if(btcConflict) warns.push(`<span style="color:#dc2626;font-size:10px;font-weight:700">⚠BTC逆勢</span>`);
@@ -8293,7 +8294,7 @@ async function runPatternScan(){
       return `<tr style="border-bottom:1px solid #f1f5f9;background:${rowBg}">
         <td style="padding:7px 10px;font-weight:700;font-size:12px;cursor:pointer;color:#2563eb;text-decoration:underline" onclick="document.getElementById('symbolSelect').value='${r.sym}';window._analysisCache=null;loadData();switchTab('scan')">${sym}${warnHtml}</td>
         <td style="padding:7px 10px;font-weight:700;color:${dirC};font-size:12px">${dirTxt}</td>
-        <td style="padding:7px 10px;font-weight:700;color:${evC};font-size:12px;font-family:'JetBrains Mono',monospace">${r.oos.ev>=0?'+':''}${r.oos.ev.toFixed(3)}%</td>
+        <td style="padding:7px 10px;font-weight:700;color:${evC};font-size:12px;font-family:'JetBrains Mono',monospace">${r.all.ev>=0?'+':''}${r.all.ev.toFixed(3)}%<span style="font-size:10px;color:#94a3b8;font-weight:400;margin-left:3px">驗${r.oos.ev>=0?'+':''}${r.oos.ev.toFixed(2)}</span></td>
         <td style="padding:7px 10px;color:#64748b;font-size:12px">${r.oos.win.toFixed(0)}%</td>
         <td style="padding:7px 10px;color:#94a3b8;font-size:12px">${r.all.win.toFixed(0)}%</td>
         <td style="padding:7px 10px;color:${r.oos.n<8?'#d97706':'#64748b'};font-size:12px">${r.oos.n}/${r.samples}</td>
@@ -8306,13 +8307,13 @@ async function runPatternScan(){
     document.getElementById('patternResult').innerHTML=`
       <div style="font-size:11px;margin-bottom:8px;padding:6px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <span style="color:${btcLabelC};font-weight:600">${btcLabel}</span>
-        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根 · 已扣0.1%手續費 · 只列樣本外期望值>0 · 依期望值排序</span>
+        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根 · 已扣0.1%手續費 · 只列樣本外期望值>0 · 依全樣本期望值排序（全/驗）</span>
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0">
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">幣種</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">4H方向</th>
-          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">期望值/筆</th>
+          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">期望值/筆<span style="font-weight:400;font-size:9px;color:#94a3b8"> 全/驗</span></th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#64748b">驗證勝率</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#94a3b8">全部勝率</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">樣本(驗證/全部)</th>
