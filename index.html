@@ -8253,7 +8253,6 @@ async function runPatternScan(){
       const stat = calcPatternStats(candles, matches, tpsl.tp, tpsl.sl, P_HOLD_BARS, isUp, P_FEE_PCT);
       if(stat.all.n < 5){done++;continue;}         // 嚴格相似度下樣本較少，至少 5 筆
       const avgSim     = matches.reduce((a,m)=>a+m.similarity,0)/matches.length*100;
-      if(avgSim < P_MIN_AVG_SIM*100){done++;continue;} // 平均相似度 < 88% 不列
       const lowSimWarn = avgSim < 90;
       // 樣本外驗證：較近的一半樣本也要是正期望值才列
       if(stat.oos.n < 2 || stat.oos.ev <= 0){done++;continue;}
@@ -8268,9 +8267,12 @@ async function runPatternScan(){
     await new Promise(r=>setTimeout(r,80));
   }
 
-  // 不排序（2026-12 覆核：各種排序的每日橫斷面相對超額只有 ±0.2%，樣本內外與逐月都會翻轉，
-  // 排序沒有穩定獲利能力，維護它的成本大於效益，因此照掃描順序列出，不以順序暗示優先度）
-  document.getElementById('patternStatus').textContent=`完成 ${done} 隻 · 共 ${scanResults.length} 筆${weakLong?` · 弱勢盤不列多單 ${weakLong} 筆`:''}${noT4?` · ${noT4} 隻缺 4H 資料略過`:''}`;
+  // 2026-12-17（依 Jimmy 指示）：依相似度遞減排列；平均相似度 ≥88% 放主表，其餘收進摺疊區
+  // 依據：4 個月重播 ≥88% 每筆 +0.390%、<88% +0.190%（兩段時間都成立，41/62 檔方向一致）
+  scanResults.sort((a,b)=>b.avgSim-a.avgSim);
+  const mainRows = scanResults.filter(r=>r.avgSim >= P_MIN_AVG_SIM*100);
+  const restRows = scanResults.filter(r=>r.avgSim <  P_MIN_AVG_SIM*100);
+  document.getElementById('patternStatus').textContent=`完成 ${done} 隻 · 共 ${scanResults.length} 筆（≥88% ${mainRows.length} 筆）${weakLong?` · 弱勢盤不列多單 ${weakLong} 筆`:''}${noT4?` · ${noT4} 隻缺 4H 資料略過`:''}`;
   document.getElementById('patternProgress').style.display='none';
 
   if(!scanResults.length){
@@ -8280,7 +8282,7 @@ async function runPatternScan(){
     const btcLabel = btcTrend===1 ? `📈 BTC 偏多（DTW預測 多${btcLongPct.toFixed(0)}% / 空${btcShortPct.toFixed(0)}%，${btcSamples}筆）` : btcTrend===-1 ? `📉 BTC 偏空（DTW預測 多${btcLongPct.toFixed(0)}% / 空${btcShortPct.toFixed(0)}%，${btcSamples}筆）` : '➖ BTC 方向不明（DTW樣本不足）';
     const btcLabelC = btcTrend===1 ? '#059669' : btcTrend===-1 ? '#dc2626' : '#94a3b8';
 
-    const rows=scanResults.map(r=>{
+    const mkRow = (r)=>{
       const sym=r.sym.replace('USDT','');
       const isUp = r.isUp;
       const dirTxt = isUp ? '多▲' : '空▼';
@@ -8307,14 +8309,9 @@ async function runPatternScan(){
         <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:#059669;font-weight:700">$${r.fmt(r.tpPrice)}<span style="font-size:10px;color:#94a3b8;margin-left:4px">+${r.tpPct.toFixed(2)}%</span></td>
         <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:#dc2626;font-weight:700">$${r.fmt(r.slPrice)}<span style="font-size:10px;color:#94a3b8;margin-left:4px">-${r.slPct.toFixed(2)}%</span></td>
       </tr>`;
-    }).join('');
-    document.getElementById('patternResult').innerHTML=`
-      <div style="font-size:11px;margin-bottom:8px;padding:6px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-        <span style="color:${btcLabelC};font-weight:600">${btcLabel}</span>
-        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根 · 已扣0.1%手續費 · 只列樣本外期望值>0 · 不排序（順序不代表優先度）· 勝率=扣0.1%手續費後淨勝率 · 相似度=價格走勢相關係數（樣本≥80%、整列平均≥88%才列入）</span>
-      </div>
-      <table style="width:100%;border-collapse:collapse;font-size:12px">
-        <thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0">
+};
+
+    const headHtml = `<thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0">
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">幣種</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">4H方向</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">期望值/筆<span style="font-weight:400;font-size:9px;color:#94a3b8"> 全/驗</span></th>
@@ -8325,9 +8322,23 @@ async function runPatternScan(){
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">當前價</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#059669">止盈 3×ATR</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#dc2626">停損 2×ATR</th>
-        </tr></thead>
-        <tbody>${rows}</tbody>
-      </table>`;
+        </tr></thead>`;
+    const tableHtml = list => `<table style="width:100%;border-collapse:collapse;font-size:12px">${headHtml}<tbody>${list.map(mkRow).join('')}</tbody></table>`;
+    const noteHtml = `
+      <div style="font-size:11px;margin-bottom:8px;padding:6px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <span style="color:${btcLabelC};font-weight:600">${btcLabel}</span>
+        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根 · 已扣0.1%手續費 · 只列樣本外期望值>0 · 依相似度遞減（≥88% 在上）· 勝率=扣0.1%手續費後淨勝率 · 相似度=價格走勢相關係數</span>
+      </div>`;
+    let html = noteHtml;
+    if(mainRows.length){
+      html += tableHtml(mainRows);
+    } else {
+      html += `<div style="color:#d97706;font-size:12px;padding:10px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;margin-bottom:8px">今天沒有平均相似度 ≥88% 的訊號；下面 ${restRows.length} 筆都在摺疊區，未達門檻。</div>`;
+    }
+    if(restRows.length){
+      html += `<details style="margin-top:12px"><summary style="cursor:pointer;font-size:12px;color:#64748b;font-weight:600;padding:6px 0">未達 88% 的 ${restRows.length} 筆（點開）</summary>${tableHtml(restRows)}</details>`;
+    }
+    document.getElementById('patternResult').innerHTML=html;
   }
   if(btn1){btn1.disabled=false;btn1.textContent='🔍 Pattern掃描';}
   if(btn2){btn2.disabled=false;btn2.textContent='🔍 開始掃描';}
