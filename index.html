@@ -8132,6 +8132,7 @@ async function runPatternScan(){
   const syms = _patternMode==='select' ? PATTERN_SYMS_SEL : PATTERN_SYMS_ALL;
   const scanResults = [];
   let noT4 = 0;
+  let weakLong = 0;
   let done = 0;
   await loadTrend4h(syms);
 
@@ -8244,6 +8245,10 @@ async function runPatternScan(){
       const t4 = window._t4[sym];
       if(!t4){ noT4++; done++; continue; }         // 沒有 4H 資料就不出單
       const isUp = t4.dir === 'long';
+      // 大盤濾網（2026-08~12 逐根重播中唯一在樣本內外兩段都成立的條件）：
+      // BTC 4H 在 EMA200 下方時的多單，每筆 -1.15%（8~10月）／-0.80%（11~12月），不列單。
+      const btcT4 = window._t4['BTCUSDT'];
+      if(btcT4 && btcT4.dir === 'short' && isUp){ weakLong++; done++; continue; }
       const tpsl = patternTpSl(candles);
       const stat = calcPatternStats(candles, matches, tpsl.tp, tpsl.sl, P_HOLD_BARS, isUp, P_FEE_PCT);
       if(stat.all.n < 10){done++;continue;}        // 全部樣本至少 10 筆
@@ -8263,10 +8268,9 @@ async function runPatternScan(){
     await new Promise(r=>setTimeout(r,80));
   }
 
-  // 依「全樣本期望值」排序（2026-08~12 逐根重播：全樣本 EV 排序在樣本內外兩段都優於樣本外 EV，
-  // 當日取前3名的相對超額 +0.16%/+0.21%；樣本外 EV 排序為 +0.12%/+0.14%，且有月份轉負）
-  scanResults.sort((a,b)=> (b.all.ev-a.all.ev) || (b.oos.ev-a.oos.ev) || (b.avgSim-a.avgSim));
-  document.getElementById('patternStatus').textContent=`完成 ${done} 隻 · 共 ${scanResults.length} 筆${noT4?` · ${noT4} 隻缺 4H 資料略過`:''}`;
+  // 不排序（2026-12 覆核：各種排序的每日橫斷面相對超額只有 ±0.2%，樣本內外與逐月都會翻轉，
+  // 排序沒有穩定獲利能力，維護它的成本大於效益，因此照掃描順序列出，不以順序暗示優先度）
+  document.getElementById('patternStatus').textContent=`完成 ${done} 隻 · 共 ${scanResults.length} 筆${weakLong?` · 弱勢盤不列多單 ${weakLong} 筆`:''}${noT4?` · ${noT4} 隻缺 4H 資料略過`:''}`;
   document.getElementById('patternProgress').style.display='none';
 
   if(!scanResults.length){
@@ -8307,7 +8311,7 @@ async function runPatternScan(){
     document.getElementById('patternResult').innerHTML=`
       <div style="font-size:11px;margin-bottom:8px;padding:6px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <span style="color:${btcLabelC};font-weight:600">${btcLabel}</span>
-        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根 · 已扣0.1%手續費 · 只列樣本外期望值>0 · 依全樣本期望值排序（全/驗）</span>
+        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根 · 已扣0.1%手續費 · 只列樣本外期望值>0 · 不排序（順序不代表優先度）</span>
       </div>
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0">
