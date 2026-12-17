@@ -8054,7 +8054,7 @@ const PATTERN_SYMS_ALL = [
   'APEUSDT','GMTUSDT','FLOWUSDT','EGLDUSDT','VETUSDT','ZILUSDT','RVNUSDT','CHZUSDT'
 ];
 const PATTERN_SYMS_SEL = ['BNBUSDT','VETUSDT','ETCUSDT','LTCUSDT','PENGUUSDT','MKRUSDT','WLDUSDT','PYTHUSDT','VIRTUALUSDT','NEARUSDT','JTOUSDT'];
-const P_WINDOW = 20, P_MATCH = 20;
+const P_WINDOW = 20, P_WINDOW2 = 60, P_MATCH = 20;   // P_WINDOW2：多尺度比對的長窗（與 20 根窗各半）
 // 相似度門檻：正規化價格走勢的相關係數（2026-12-17 改，原本的 DTW 分數隨機就有 78%，擋不住「差不多像」）
 const P_MIN_SIM = 0.80;          // 單一樣本的最低相似度
 const P_MIN_AVG_SIM = 0.88;      // 整列（top20 平均）的門檻：4 個月重播 ≥88% 每筆 +0.39%、<88% 只有 +0.19%
@@ -8261,7 +8261,14 @@ async function runPatternScan(){
       const tpPrice = isUp ? lastPrice*(1+tpsl.tp/100) : lastPrice*(1-tpsl.tp/100);
       const slPrice = isUp ? lastPrice*(1-tpsl.sl/100) : lastPrice*(1+tpsl.sl/100);
       sigLogAdd(sym, isUp, lastPrice, 'Pattern');
-      scanResults.push({sym, isUp, all:stat.all, oos:stat.oos, samples:matches.length, avgSim, lowSimWarn, lastPrice, tpPrice, slPrice, tpPct:tpsl.tp, slPct:tpsl.sl, fmt});
+      // 信心：這批相似樣本「後續實際走了多少」的平均（%）。實測：前 19% 信心的期望值 +0.064%，其餘 -0.029%
+      let confSum=0, confN=0;
+      for(const mm of matches){
+        const j2=mm.i+P_WINDOW, k2=j2+P_HOLD_BARS;
+        if(k2<candles.length && candles[j2].open){ confSum += (candles[k2].close/candles[j2].open-1)*100; confN++; }
+      }
+      const conf = confN ? confSum/confN : 0;
+      scanResults.push({sym, isUp, conf, all:stat.all, oos:stat.oos, samples:matches.length, avgSim, lowSimWarn, lastPrice, tpPrice, slPrice, tpPct:tpsl.tp, slPct:tpsl.sl, fmt});
     } catch(e){}
     done++;
     await new Promise(r=>setTimeout(r,80));
@@ -8305,6 +8312,7 @@ async function runPatternScan(){
         <td style="padding:7px 10px;color:#94a3b8;font-size:12px">${r.all.win.toFixed(0)}%</td>
         <td style="padding:7px 10px;color:${r.oos.n<8?'#d97706':'#64748b'};font-size:12px">${r.oos.n}/${r.samples}</td>
         <td style="padding:7px 10px;color:${r.lowSimWarn?'#d97706':'#94a3b8'};font-size:12px;font-weight:${r.lowSimWarn?'600':'400'}">${r.avgSim.toFixed(1)}%</td>
+        <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:700;color:${(r.conf||0)>0?'#0f766e':'#dc2626'}">${(r.conf>=0?'+':'')}${(r.conf||0).toFixed(2)}%</td>
         <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px">$${r.fmt(r.lastPrice)}</td>
         <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:#059669;font-weight:700">$${r.fmt(r.tpPrice)}<span style="font-size:10px;color:#94a3b8;margin-left:4px">+${r.tpPct.toFixed(2)}%</span><span style="font-size:10px;color:#059669;margin-left:3px">10x +${(r.tpPct*10).toFixed(0)}%</span></td>
         <td style="padding:7px 10px;font-family:'JetBrains Mono',monospace;font-size:12px;color:#dc2626;font-weight:700">$${r.fmt(r.slPrice)}<span style="font-size:10px;color:#94a3b8;margin-left:4px">-${r.slPct.toFixed(2)}%</span><span style="font-size:10px;color:#dc2626;margin-left:3px">10x -${(r.slPct*10).toFixed(0)}%</span></td>
@@ -8319,6 +8327,7 @@ async function runPatternScan(){
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#94a3b8">全部勝率</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">樣本(驗證/全部)</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">相似度<span style="font-weight:400;color:#94a3b8;font-size:10px">（形狀，非勝率）</span></th>
+          <th style="padding:7px 10px;text-align:left;font-weight:700;color:#0f766e">信心<span style="font-weight:400;font-size:9px;color:#94a3b8"> 樣本後續平均</span></th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#475569">當前價</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#059669">止盈 3×ATR</th>
           <th style="padding:7px 10px;text-align:left;font-weight:700;color:#dc2626">停損 2×ATR</th>
@@ -8327,7 +8336,7 @@ async function runPatternScan(){
     const noteHtml = `
       <div style="font-size:11px;margin-bottom:8px;padding:6px 10px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <span style="color:${btcLabelC};font-weight:600">${btcLabel}</span>
-        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根（10x） · 已扣0.1%手續費 · 只列樣本外期望值>0 · 依相似度遞減（≥88% 在上）· 勝率=扣0.1%手續費後淨勝率 · 相似度=價格走勢相關係數（<b>不是勝率</b>：實測 80~84% 與 88~90% 的淨勝率差不到 2 個百分點，92% 以上反而最差，相關性 0.006）</span>
+        <span style="color:#94a3b8">${pInterval.toUpperCase()} · 順4H趨勢 · 止盈3×ATR／停損2×ATR／持倉${P_HOLD_BARS}根（10x） · 已扣0.1%手續費 · 只列樣本外期望值>0 · 依相似度遞減（≥88% 在上）· 勝率=扣0.1%手續費後淨勝率 · 相似度=20 根正規化走勢相關（<b>不是勝率</b>；實測與結果相關性 0.006）</span>
       </div>`;
     let html = noteHtml;
     if(mainRows.length){
