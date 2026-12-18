@@ -6997,7 +6997,9 @@ async function runLuxScan() {
 
         const mss4hDir = (tf !== '4h') ? calc4hMSSLast(raw4h) : null;
         const entry = { sym: sym.replace('USDT',''), price: curClose, nweMid, actualDir, time: sigTime, structBot, isLong: longSignal, mss4h: mss4hDir };
-        if (!t4ok(sym, longSignal)) { /* 逆 4H 趨勢不列 */ }
+        const _btcT4n = window._t4['BTCUSDT'];
+        const _btcSamen = !_btcT4n || ((_btcT4n.dir === 'long') === longSignal);  // BTC 4H 同向（2026 實測勝率 80.9%→82.1%、期末 1,227→1,327U）
+        if (!t4ok(sym, longSignal) || !_btcSamen) { /* 逆 4H 趨勢／BTC 不同向不列 */ }
         else if (longSignal) { bullResults.push(entry); sigLogAdd(sym, true, curClose, 'NWE'); }
         else { bearResults.push(entry); sigLogAdd(sym, false, curClose, 'NWE'); }
       });
