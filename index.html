@@ -6754,7 +6754,8 @@ async function runLuxScan() {
       const remain = isBull ? (tpsl.tp - r.price) / r.price * 100 : (r.price - tpsl.tp) / r.price * 100;
       const marks = getSignalMarks(r.sym, Math.abs(remain));
       const markSpan = marks ? `<span style="font-size:11px;margin-right:2px">${marks}</span>` : '';
-      const symLabel = conflict ? `${markSpan}${r.sym} <span style="color:#f59e0b;font-size:10px">⚠️</span>` : `${markSpan}${r.sym}`;
+      const _wrStar = (hasWr && wrReady && (wrMap[r.sym+'USDT']||0) >= 90) ? '<span title="勝率≥90%" style="font-size:11px;margin-right:2px">⭐</span>' : '';
+      const symLabel = conflict ? `${_wrStar}${markSpan}${r.sym} <span style="color:#f59e0b;font-size:10px">⚠️</span>` : `${_wrStar}${markSpan}${r.sym}`;
       const remainColor = remain < 0 ? '#dc2626' : remain < 1 ? '#f59e0b' : '#10b981';
       const remainStr = (remain >= 0 ? '+' : '') + remain.toFixed(1) + '%';
       let wrCell = '';
