@@ -7837,6 +7837,24 @@ async function calcWinRates(tf) {
       const highs  = raw.map(k=>parseFloat(k[2]));
       const lows   = raw.map(k=>parseFloat(k[3]));
       const n = closes.length;
+      // 4H 順勢濾網：4H 收盤 > EMA200 只算做多訊號、反之只算做空訊號（與掃描頁 loadTrend4h 同一條）
+      const lim4 = (tf === '4h') ? 1000 : 500;
+      const r4 = await fetchKL(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=4h&limit=${lim4}`);
+      if (!r4.ok) return null;
+      const raw4 = await r4.json();
+      if (!raw4 || raw4.length < 220) return null;
+      const c4 = raw4.map(k=>parseFloat(k[4]));
+      const t4c = raw4.map(k=>k[6]);
+      const k4 = 2/201;
+      let ema4 = c4[0];
+      const ema4Arr = new Array(c4.length);
+      for (let q=0; q<c4.length; q++) { ema4 = c4[q]*k4 + ema4*(1-k4); ema4Arr[q] = ema4; }
+      const _trendLongAt = (ms) => {
+        let a=0, b=t4c.length-1, p=-1;
+        while (a<=b) { const m=(a+b)>>1; if (t4c[m]<=ms) { p=m; a=m+1; } else b=m-1; }
+        if (p<0) return null;
+        return c4[p] > ema4Arr[p];
+      };
       // NWE
       const coefs = [];
       for (let i=0; i<n; i++) coefs.push(Math.exp(-(i*i)/(_H*_H*2)));
@@ -7854,6 +7872,8 @@ async function calcWinRates(tf) {
         const pc=closes[i-1], lo=outs[i-1]-mae, hi=outs[i-1]+mae;
         const isL=pc<=lo, isS=pc>=hi;
         if (!isL&&!isS) continue;
+        const _td=_trendLongAt(raw[i-1][6]);
+        if (_td===null || _td!==isL) continue;   // 逆 4H 順勢不計入勝率
         const entry=closes[i];
         const rawTP=_findRoundLevel(entry, isL);
         const capTP=isL?entry*1.03:entry*0.97;
