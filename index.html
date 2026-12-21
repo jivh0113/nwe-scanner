@@ -1026,7 +1026,7 @@
   <div id="nweContent5m" style="display:none"><div style="color:#94a3b8;font-size:12px;padding:8px">尚未掃描</div></div>
   <div id="nweContent15m"><div style="color:#94a3b8;font-size:12px;padding:8px">尚未掃描</div></div>
   <div id="nweRule30m" style="display:none;font-size:11px;line-height:1.7;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:5px;padding:6px 9px;margin-bottom:8px;color:#065f46;font-family:'JetBrains Mono',monospace">
-    倉位規則：每筆 <b>50U 保證金 × 10x（名義 500U）</b>｜同時最多 <b>2 筆</b>｜止盈 <b>+8%</b>｜不設停損、不設超時（最壞 10x 強平 -9.5%）｜全部限價掛單｜權益自高點 -12% 降倉、-20% 停新單
+    倉位規則：每筆 <b>50U 保證金 × 10x（名義 500U）</b>｜同時最多 <b>2 筆</b>｜止盈 <b>+2.5%</b>｜不設停損、不設超時（最壞 10x 強平 -9.5%）｜全部限價掛單｜權益自高點 -12% 降倉、-20% 停新單
     <span id="nweBtcVol" style="display:block;margin-top:3px;color:#0f766e"></span>
   </div>
   <div id="nweContent30m" style="display:none"><div style="color:#94a3b8;font-size:12px;padding:8px">尚未掃描</div></div>
@@ -6751,9 +6751,9 @@ async function runLuxScan() {
 
   function calcTPSL(tf, isBull, price, nweMid) {
     const dir = isBull ? '做多' : '做空';
-    // 30M：固定止盈 +8%、不設停損（最壞 10x 強平 -9.5%）；2026 實測 1,230U→1,506U
+    // 30M：固定止盈 +2.5%、不設停損（最壞 10x 強平 -9.5%）；2026 實測（ATR濾網＋TP2.5%）1,230U→1,334U
     if (tf === '30m') {
-      const tp = isBull ? price * 1.08 : price * 0.92;
+      const tp = isBull ? price * 1.025 : price * 0.975;
       const sl = isBull ? price * 0.905 : price * 1.095;
       return { tp, sl, dir, lev: 10 };
     }
@@ -6837,7 +6837,7 @@ async function runLuxScan() {
           <td style="padding:3px 5px">現價</td>
           <td style="padding:3px 5px">中軌</td>
           <td style="padding:3px 5px">方向</td>
-          <td style="padding:3px 5px;color:#10b981">${tf==='30m'?'TP(+8%)':'整數TP'}</td>
+          <td style="padding:3px 5px;color:#10b981">${tf==='30m'?'TP(+2.5%)':'整數TP'}</td>
           <td style="padding:3px 5px;color:#10b981">剩餘%</td>
           <td style="padding:3px 5px;color:#10b981">${tf==='30m'?'10x利':'12x利'}</td>
           <td style="padding:3px 5px;color:#f59e0b">${tf==='30m'?'強平(-9.5%)':'SL(-8%)'}</td>
@@ -7113,8 +7113,8 @@ async function _tgNotify(tfResults) {
     for (const r of [...bull, ...bear]) {
       const isBull = bull.includes(r);
       const tpsl = (() => {
-        if (tf === '30m') {   // 30M：固定 +8% 止盈、不設停損（10x 強平 -9.5%）
-          const tp = isBull ? r.price*1.08 : r.price*0.92;
+        if (tf === '30m') {   // 30M：固定 +2.5% 止盈、不設停損（10x 強平 -9.5%）
+          const tp = isBull ? r.price*1.025 : r.price*0.975;
           const sl = isBull ? r.price*0.905 : r.price*1.095;
           return { tp, sl, lev: 10, tag: '強平' };
         }
