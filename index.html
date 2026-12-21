@@ -1025,6 +1025,10 @@
   </div>
   <div id="nweContent5m" style="display:none"><div style="color:#94a3b8;font-size:12px;padding:8px">尚未掃描</div></div>
   <div id="nweContent15m"><div style="color:#94a3b8;font-size:12px;padding:8px">尚未掃描</div></div>
+  <div id="nweRule30m" style="display:none;font-size:11px;line-height:1.7;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:5px;padding:6px 9px;margin-bottom:8px;color:#065f46;font-family:'JetBrains Mono',monospace">
+    倉位規則：每筆 <b>50U 保證金 × 10x（名義 500U）</b>｜同時最多 <b>2 筆</b>｜止盈 <b>+8%</b>｜不設停損、不設超時（最壞 10x 強平 -9.5%）｜全部限價掛單｜權益自高點 -12% 降倉、-20% 停新單
+    <span id="nweBtcVol" style="display:block;margin-top:3px;color:#0f766e"></span>
+  </div>
   <div id="nweContent30m" style="display:none"><div style="color:#94a3b8;font-size:12px;padding:8px">尚未掃描</div></div>
   <div id="nweContent1h" style="display:none"><div style="color:#94a3b8;font-size:12px;padding:8px">尚未掃描</div></div>
   <div id="nweContent4h" style="display:none"><div style="color:#94a3b8;font-size:12px;padding:8px">尚未掃描</div></div>
@@ -6675,17 +6679,15 @@ async function runLuxScan() {
     'MOVEUSDT','ORDIUSDT','ARUSDT','GALAUSDT','MATICUSDT','FETUSDT','RENDERUSDT',
     'APEUSDT','GMTUSDT','FLOWUSDT','EGLDUSDT','VETUSDT','ZILUSDT','RVNUSDT','CHZUSDT'
   ]; // 61幣（排除ALGOUSDT 61.1%、TRXUSDT）
+  // 30M 白名單：BingX 永續 24h 成交額 ≥100 萬 USDT（2026-12-21 實測 63 檔中 43 檔合格）
   const SYMS_30M = [
-    'BTCUSDT','ETHUSDT','BNBUSDT','SOLUSDT','XRPUSDT','DOGEUSDT','NEARUSDT','WLDUSDT',
-    'LTCUSDT','PYTHUSDT','UNIUSDT','FILUSDT','APTUSDT','ONDOUSDT','RSRUSDT','TIAUSDT',
-    'AVAXUSDT','INJUSDT','STXUSDT','BCHUSDT','SUIUSDT','ZROUSDT',
-    'TAOUSDT','TRUMPUSDT','PENGUUSDT','HYPEUSDT','JTOUSDT','VIRTUALUSDT',
-    'DASHUSDT','JUPUSDT','XLMUSDT','ETCUSDT','LDOUSDT','CRVUSDT','SANDUSDT','POLUSDT',
-    'KAIAUSDT','ALGOUSDT','CFXUSDT','ICPUSDT',
-    'ADAUSDT','DOTUSDT','LINKUSDT','OPUSDT','MKRUSDT','WIFUSDT','TONUSDT','EIGENUSDT',
-    'MOVEUSDT','ORDIUSDT','ARUSDT','GALAUSDT','MATICUSDT','FETUSDT','RENDERUSDT',
-    'APEUSDT','GMTUSDT','FLOWUSDT','EGLDUSDT','VETUSDT','ZILUSDT','RVNUSDT','CHZUSDT'
-  ]; // 61幣（排除AAVEUSDT 75.0%、TRXUSDT）
+    'BTCUSDT','ETHUSDT','SOLUSDT','HYPEUSDT','NEARUSDT','XRPUSDT','INJUSDT','TAOUSDT',
+    'SUIUSDT','WLDUSDT','LINKUSDT','ADAUSDT','ONDOUSDT','LTCUSDT','DOGEUSDT','UNIUSDT',
+    'BNBUSDT','JTOUSDT','GALAUSDT','BCHUSDT','AVAXUSDT','OPUSDT','RENDERUSDT','APTUSDT',
+    'ORDIUSDT','JUPUSDT','CFXUSDT','TIAUSDT','LDOUSDT','ZROUSDT','STXUSDT','ETCUSDT',
+    'APEUSDT','CRVUSDT','ICPUSDT','DOTUSDT','WIFUSDT','FILUSDT','ALGOUSDT','XLMUSDT',
+    'EGLDUSDT','FETUSDT','EIGENUSDT'
+  ]; // 43幣（僅保留流動性足；1,000U 名義下不滑價）
 
   // ⭐ 精選清單（NWE回測20x SL5%勝率≥90%）
   const SYMS_SELECT_5M  = ['BTCUSDT','BNBUSDT','FILUSDT','MKRUSDT','VETUSDT','SUIUSDT','ETCUSDT','AVAXUSDT','UNIUSDT','PYTHUSDT'];
@@ -6730,13 +6732,36 @@ async function runLuxScan() {
     return isBull ? Math.ceil(price / mag) * mag : Math.floor(price / mag) * mag;
   }
 
+  // BTC 30M 波動濾網：ATR20% 現值 vs 近 30 天中位數（≥1 才做；2026 實測 1,230U→1,334U、回撤 -35%→-28%）
+  function calcBtcVol(raw) {
+    try {
+      const H=raw.map(k=>parseFloat(k[2])), L=raw.map(k=>parseFloat(k[3])), C=raw.map(k=>parseFloat(k[4]));
+      const n=C.length; if(n<200) return null;
+      const tr=[];
+      for(let i=1;i<n;i++) tr.push(Math.max(H[i]-L[i], Math.abs(H[i]-C[i-1]), Math.abs(L[i]-C[i-1])));
+      const atrPct=[]; let sum=0;
+      for(let i=0;i<tr.length;i++){ sum+=tr[i]; if(i>=20) sum-=tr[i-20]; if(i>=19) atrPct.push(sum/20/C[i+1]*100); }
+      if(atrPct.length<120) return null;
+      const cur=atrPct[atrPct.length-1];
+      const win=atrPct.slice(-1440); const sorted=[...win].sort((a,b)=>a-b);
+      const med=sorted[Math.floor(sorted.length/2)];
+      return { cur, med, ratio: cur/med };
+    } catch(e) { return null; }
+  }
+
   function calcTPSL(tf, isBull, price, nweMid) {
+    const dir = isBull ? '做多' : '做空';
+    // 30M：固定止盈 +8%、不設停損（最壞 10x 強平 -9.5%）；2026 實測 1,230U→1,506U
+    if (tf === '30m') {
+      const tp = isBull ? price * 1.08 : price * 0.92;
+      const sl = isBull ? price * 0.905 : price * 1.095;
+      return { tp, sl, dir, lev: 10 };
+    }
     const rawTP = findRoundTP(price, isBull);
     const capTP = isBull ? price * 1.03 : price * 0.97;
     const tp = isBull ? Math.min(rawTP, capTP) : Math.max(rawTP, capTP);
     const sl = isBull ? price * 0.92 : price * 1.08;
-    const dir = isBull ? '做多' : '做空';
-    return { tp, sl, dir };
+    return { tp, sl, dir, lev: 12 };
   }
 
   const renderRows = (list, isBull, tf, conflictSyms) => {
@@ -6777,11 +6802,12 @@ async function runLuxScan() {
         <td style="padding:4px 5px;font-size:11px;font-weight:600;color:${dirColor}">${tpsl.dir}</td>
         <td style="padding:4px 5px;font-size:11px;font-family:'JetBrains Mono',monospace;color:#10b981">${fmtL(tpsl.tp)}</td>
         <td style="padding:4px 5px;font-size:11px;font-family:'JetBrains Mono',monospace;color:${remainColor};font-weight:600">${remainStr}</td>
-        <td style="padding:4px 5px;font-size:11px;font-family:'JetBrains Mono',monospace;color:#10b981;font-weight:600">+${Math.round((Math.abs(tpsl.tp-r.price)/r.price)*12*100)}%</td>
+        <td style="padding:4px 5px;font-size:11px;font-family:'JetBrains Mono',monospace;color:#10b981;font-weight:600">+${Math.round((Math.abs(tpsl.tp-r.price)/r.price)*(tpsl.lev||12)*100)}%</td>
         <td style="padding:4px 5px;font-size:11px;font-family:'JetBrains Mono',monospace;color:#f59e0b">${fmtL(tpsl.sl)}</td>
         ${hasWr ? `<td style="padding:4px 5px;font-size:11px;text-align:center">${wrCell}</td>` : ''}
         <td style="padding:4px 5px;font-size:11px;font-family:'JetBrains Mono',monospace;color:#f59e0b;font-weight:600">${r.structBot != null ? fmtL(r.structBot) : '—'}</td>
         <td style="padding:4px 5px;font-size:11px;font-weight:700;cursor:pointer;${(()=>{
+          if(tf==='30m') return 'color:#7c3aed';
           if(r.structBot==null) return 'color:#94a3b8';
           const dist=Math.abs(r.price-r.structBot)/r.price*100;
           if(dist>8) return 'color:#94a3b8';
@@ -6790,6 +6816,7 @@ async function runLuxScan() {
           if(dist>2) return 'color:#0ea5e9';
           return 'color:#7c3aed';
         })()}" onclick="event.stopPropagation();openPositionCalc(${r.price},${r.structBot != null ? r.structBot : 'null'},${isBull})">${(()=>{
+          if(tf==='30m') return '10x';
           if(r.structBot==null) return '—';
           const dist=Math.abs(r.price-r.structBot)/r.price*100;
           if(dist>8) return '5x';
@@ -6810,10 +6837,10 @@ async function runLuxScan() {
           <td style="padding:3px 5px">現價</td>
           <td style="padding:3px 5px">中軌</td>
           <td style="padding:3px 5px">方向</td>
-          <td style="padding:3px 5px;color:#10b981">整數TP</td>
+          <td style="padding:3px 5px;color:#10b981">${tf==='30m'?'TP(+8%)':'整數TP'}</td>
           <td style="padding:3px 5px;color:#10b981">剩餘%</td>
-          <td style="padding:3px 5px;color:#10b981">12x利</td>
-          <td style="padding:3px 5px;color:#f59e0b">SL(-8%)</td>
+          <td style="padding:3px 5px;color:#10b981">${tf==='30m'?'10x利':'12x利'}</td>
+          <td style="padding:3px 5px;color:#f59e0b">${tf==='30m'?'強平(-9.5%)':'SL(-8%)'}</td>
           ${hasWr ? '<td style="padding:3px 5px">勝率</td>' : ''}
           <td style="padding:3px 5px;color:#f59e0b">4H結構底</td>
           <td style="padding:3px 5px;color:#7c3aed">建議槓桿</td>
@@ -6909,6 +6936,7 @@ async function runLuxScan() {
         if (!raw || raw.length < 50) return;
 
         const closes = raw.map(k=>parseFloat(k[4]));
+        if (tf === '30m' && sym === 'BTCUSDT') { const bv = calcBtcVol(raw); if (bv) window._btcVol = bv; }
         const n = closes.length;
         // 最後一根K線的開盤時間（訊號出現時間）
         const sigTs = raw[n-2][6];
@@ -6964,12 +6992,16 @@ async function runLuxScan() {
         const maxAge = TF_MAX_BARS[tf] * TF_MS[tf];
         if (Date.now() - sigTs > maxAge) return;
 
-        // 整數TP過濾：TP與現價差距≤0.1%跳過
-        const roundTP = findRoundTP(curClose, longSignal);
-        if (Math.abs(roundTP - curClose) / curClose <= 0.001) return;
+        // 30M 只保留回測驗證過的兩道濾網（4H EMA200 順勢＋BTC 4H 同向），
+        // 整數TP過濾、4H MSS、4H結構、流動性空間在 2026 回測未納入，30M 一律不套（避免與回測訊號不一致）
+        if (tf !== '30m') {
+          // 整數TP過濾：TP與現價差距≤0.1%跳過
+          const roundTP = findRoundTP(curClose, longSignal);
+          if (Math.abs(roundTP - curClose) / curClose <= 0.001) return;
+        }
 
-        // 4H MSS 過濾（5m/15m/30m/1h）：方向明確相反則跳過，null=允許
-        if (tf !== '4h') {
+        if (tf !== '4h' && tf !== '30m') {
+          // 4H MSS 過濾：方向明確相反則跳過，null=允許
           const mss4h = calc4hMSSLast(raw4h);
           if (mss4h === 'bear' && longSignal)  return; // 4H看跌但做多 → 跳過
           if (mss4h === 'bull' && shortSignal) return; // 4H看漲但做空 → 跳過
@@ -7045,6 +7077,17 @@ async function runLuxScan() {
   // 存最後一次掃描結果供勝率刷新用
   window._lastScanRender = _renderAllTF;
 
+  const _volEl = document.getElementById('nweBtcVol');
+  if(_volEl){
+    const bv = window._btcVol;
+    if(!bv) _volEl.innerHTML = 'BTC 30M 波動：資料不足，無法判定（保守起見視為「該做」）';
+    else {
+      const ok = bv.ratio >= 1;
+      _volEl.innerHTML = `BTC 30M 波動 <b>${bv.ratio.toFixed(2)}×</b>（現 ${bv.cur.toFixed(2)}%／30天中位 ${bv.med.toFixed(2)}%）　`
+        + (ok ? '<span style="color:#059669;font-weight:700">✅ 波動足夠，可做</span>'
+              : '<span style="color:#dc2626;font-weight:700">⛔ 平靜盤，今天不做（回測 ATR 濾網可少賠一半）</span>');
+    }
+  }
   if(status) status.textContent=`共 ${totalSignals} 個訊號`;
   if(btn1) { btn1.disabled=false; btn1.textContent='📡 NWE掃描'; }
   if(btn2) { btn2.disabled=false; btn2.textContent='🔍 開始掃描'; }
@@ -7070,12 +7113,17 @@ async function _tgNotify(tfResults) {
     for (const r of [...bull, ...bear]) {
       const isBull = bull.includes(r);
       const tpsl = (() => {
+        if (tf === '30m') {   // 30M：固定 +8% 止盈、不設停損（10x 強平 -9.5%）
+          const tp = isBull ? r.price*1.08 : r.price*0.92;
+          const sl = isBull ? r.price*0.905 : r.price*1.095;
+          return { tp, sl, lev: 10, tag: '強平' };
+        }
         const mag = Math.pow(10, Math.floor(Math.log10(r.price)) - 1);
         const rawTP = isBull ? Math.ceil(r.price/mag)*mag : Math.floor(r.price/mag)*mag;
         const capTP = isBull ? r.price*1.03 : r.price*0.97;
         const tp = isBull ? Math.min(rawTP,capTP) : Math.max(rawTP,capTP);
         const sl = isBull ? r.price*0.92 : r.price*1.08;
-        return { tp, sl };
+        return { tp, sl, lev: 12, tag: 'SL' };
       })();
       const key = `${r.sym}_${tf}_${r.time||''}`;
       if (window._tgSentKeys.has(key)) continue;
@@ -7088,8 +7136,8 @@ async function _tgNotify(tfResults) {
       const marks2 = getSignalMarks(r.sym, Math.abs(tpRemain2));
       const prefix2 = marks2 ? marks2 + ' ' : '';
       const tpPct2 = (isBull ? '+' : '-') + Math.abs(tpRemain2).toFixed(1) + '%';
-      const lev2 = '+' + Math.round(Math.abs(tpRemain2)*12) + '%';
-      msgs.push(`📡 NWE訊號 [${tf.toUpperCase()}]\n${prefix2}${r.sym} ${dir}\n進場: ${r.price}\nTP: ${tpsl.tp.toFixed(4)}  (${tpPct2}  12x: ${lev2})\nSL: ${tpsl.sl.toFixed(4)}\n${wrStr}`);
+      const lev2 = '+' + Math.round(Math.abs(tpRemain2)*(tpsl.lev||12)) + '%';
+      msgs.push(`📡 NWE訊號 [${tf.toUpperCase()}]\n${prefix2}${r.sym} ${dir}\n進場: ${r.price}\nTP: ${tpsl.tp.toFixed(4)}  (${tpPct2}  ${tpsl.lev||12}x: ${lev2})\n${tpsl.tag||'SL'}: ${tpsl.sl.toFixed(4)}\n${wrStr}`);
     }
   }
   for (const msg of msgs) {
@@ -7154,6 +7202,8 @@ function switchNweTab(tf) {
     else       { btn.style.background='transparent'; btn.style.color='#64748b'; btn.style.fontWeight=''; }
   });
   window._currentNweTab = tf;
+  const _rule30 = document.getElementById('nweRule30m');
+  if(_rule30) _rule30.style.display = (tf==='30m') ? '' : 'none';
   if (!window['_wrReady' + tf]) calcWinRates(tf);
 }
 
